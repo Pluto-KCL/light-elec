@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V7.1 · 对手行为预测与竞争决策</title>
+<style>
+:root{--navy:#142f3d;--ink:#17313f;--muted:#566e7c;--line:#d7e3e8;--pale:#eef4f6;--sea:#006e61;--mint:#58e0bc;--rust:#9c4512;--old:#687e99;--bg:#f2f6f7}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.64 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1370px;margin:0 auto;padding:0 34px 36px}header{border-bottom:1px solid var(--line);background:#fff}
+.top{max-width:1370px;min-height:67px;margin:auto;padding:10px 34px;display:flex;justify-content:space-between;align-items:center;gap:15px}
+.brand{display:flex;align-items:center;gap:12px;font-weight:700;font-size:17px}.brand svg{flex:none}.tag{font:600 12px/1.8 Consolas,monospace;background:#e4f5ee;color:#076558;padding:2px 9px;border-radius:5px}.mono{font-family:Consolas,monospace}
+.subtle,small{font-size:12px;color:var(--muted)}.subtle{line-height:1.75}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(24px,2.15vw,34px);letter-spacing:-.5px;font-weight:750;line-height:1.35}h2{font-size:18px;line-height:1.45}h3{font-size:15px}.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;margin:27px 0 20px}.head p{color:var(--muted);margin-top:6px}
+button,select,input{font:inherit;font-size:13px;background:#fff;color:var(--ink);border:1px solid #c8d6de;border-radius:7px;padding:7px 10px;line-height:1.45;max-width:100%}button,select{cursor:pointer}button:disabled{opacity:.44;cursor:default}button:not(:disabled):hover,a:hover{color:var(--sea);border-color:var(--sea)}:focus-visible{outline:3px solid #ce7900;outline-offset:2px}
+a{color:var(--sea);text-decoration:none}a:hover{text-decoration:underline}.pills{padding:4px;border:1px solid var(--line);background:white;border-radius:10px;display:flex;max-width:100%;flex-wrap:wrap;gap:2px}
+.pills button{background:none;border-color:transparent;padding:7px 14px;font-weight:600}.pills button[aria-pressed=true]{background:var(--navy);color:white}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}.panel,.metric{background:#fff;border:1px solid var(--line);border-radius:13px;padding:20px;min-width:0}.metric:first-child{background:var(--navy);border-color:var(--navy);color:#fff}.metric:first-child .big{color:var(--mint)}.metric:first-child small{color:#c9dce2}.metric b{font-size:14px;display:block;font-weight:600}.big{font:700 clamp(28px,2.6vw,40px)/1.25 "Segoe UI",system-ui,sans-serif;letter-spacing:-.9px;margin:8px 0}.big em{font-size:.46em;letter-spacing:0;font-style:normal;margin-left:5px}.pair{display:grid;grid-template-columns:1.05fr 1fr;gap:15px;margin:15px 0}.panel{margin-top:15px}.pair .panel{margin:0}.split,.tools,.legend{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.legend,.tools{justify-content:flex-start;font-size:12px;gap:12px}.legend{margin:12px 0;gap:17px;color:var(--muted)}.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;background:var(--sea);vertical-align:0}.old{background:var(--old)}.measure{display:grid;grid-template-columns:82px 1fr 60px;gap:6px;align-items:center;margin:7px 0;font-size:13px}.track{position:relative;height:12px;border-radius:4px;background:var(--pale);overflow:hidden}.track i{position:absolute;top:0;height:100%;background:var(--sea);border-radius:4px}.track i.oldfill{background:var(--old)}.track b{position:absolute;top:0;bottom:0;left:0;width:1px;background:#a4b5bf}.measure strong{text-align:right}.barset{margin:15px 0}.barset h3{font-size:13px;margin-bottom:6px;color:var(--muted);display:flex;justify-content:space-between;gap:10px}.inset{padding:11px 13px;border-radius:8px;font-size:13px;background:#ebf6f2;color:#0a544a;margin-top:13px;line-height:1.75}.neutral{background:#f1f4f8;color:#38506e}.warn{background:#fff3e7;color:var(--rust)}
+.chart{width:100%;display:block;max-height:201px;overflow:visible}svg text{font-family:inherit;font-size:12px;fill:var(--muted)}.scroll{overflow-x:auto;max-width:100%;margin:13px 0 6px}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:13px}td,th{text-align:right;border-bottom:1px solid #e5edef;padding:9px 10px}td:first-child,th:first-child{text-align:left}th{color:var(--muted);background:#f2f6f8;font-weight:600}td.num{color:var(--sea);font-weight:650}tr:hover td{background:#f7fbfa}.bad{color:var(--rust)}.good{color:var(--sea)}.bargrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:14px 0}.case{border:1px solid var(--line);border-radius:9px;background:#fbfdfd;padding:13px;display:flex;flex-direction:column;gap:6px}.case b{color:var(--ink)}.score{font-size:20px;color:var(--ink);font-weight:700}.case span{font-size:12px}.case small{word-break:break-all}.case:hover{text-decoration:none}.case:hover b{color:var(--sea)}details{margin-top:15px}summary{cursor:pointer;font-weight:650}.notes li{margin:6px 0}.notes{color:#405a68;padding-left:22px}.csv{display:flex;gap:16px;flex-wrap:wrap;margin:8px 0}.csv a{font-size:13px;border-bottom:1px solid #afd4cf}.footer{padding:18px 0 0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}#msg{display:none;background:#fff6eb;padding:12px;color:#833d14}#jump{min-width:145px;max-width:230px}.filters{margin-top:14px}#raw[hidden]{display:none}
+@media(max-width:1060px){main,.top{padding-left:20px;padding-right:20px}.metrics{grid-template-columns:1fr 1fr}.pair{grid-template-columns:1fr}.barset{margin:18px 0}}
+@media(max-width:650px){main,.top{padding-left:12px;padding-right:12px}.brand{font-size:15px;gap:6px}.top{flex-wrap:wrap;gap:5px;min-height:62px}.head{margin:17px 0 13px;gap:11px}.metric,.panel{padding:13px}.metrics{gap:7px}.metric b{font-size:12px}.metric small{line-height:1.55;display:block}.big{font-size:26px}.pills button{padding:6px 9px}.bargrid{grid-template-columns:1fr 1fr}.case{padding:11px}.tools{gap:8px}.score{font-size:18px}.pair{gap:12px}h2{font-size:17px}.measure{grid-template-columns:64px 1fr 50px}.subtle{font-size:12px}.head p{font-size:13px}.legend{gap:10px}.chart{max-height:172px}}
+@media(max-width:370px){.metrics,.bargrid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div class="top">
+<div class="brand"><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#142f3d"/><path d="M6 25h7q5 0 5-7t5-7h7" fill="none" stroke="#64dfbf" stroke-width="2.6"/><circle cx="8" cy="11" r="3.6" fill="#fff"/><circle cx="28" cy="25" r="3.6" fill="#64dfbf"/></svg>光电象棋 · 方案 B <span class="tag">V7.1</span></div>
+<div class="tools"><span class="subtle" id="total"></span><a href="#review">看回放 ↓</a><a href="#cases">查对局 ↓</a></div>
+</div></header>
+<main>
+<div id="msg"></div>
+<section class="head"><div><h1>对手行为预测与竞争决策</h1><p id="intro"></p></div><div id="tabs" class="pills" role="group" aria-label="切换初始布棋范围"></div></section>
+<section class="metrics" id="metrics"></section>
+<div class="pair">
+<section class="panel"><div class="split"><h2>同一对手，新旧策略表现</h2><select id="metric" aria-label="对照指标"><option value="net">场均净分</option><option value="win">胜率</option><option value="own">本方得分</option><option value="contact">接触率</option><option value="first">首推保留分</option><option value="first_block">首推占道中断率</option></select></div>
+<div class="legend"><span><i class="dot old"></i>V7.0 受限改选</span><span><i class="dot"></i>V7.1 行为预测</span><span>净分为本方减对手</span></div>
+<div id="bars"></div><div class="inset" id="conclusion"></div></section>
+<section class="panel"><div class="split"><h2>多远以后，预测仍然有效</h2><select id="mode" aria-label="切换对手行为"></select></div>
+<div class="legend"><span><i class="dot old"></i>匀速外推</span><span><i class="dot"></i>行为预测</span><span>位置误差越小越好</span></div>
+<div id="curve"></div><div class="inset" id="explain"></div>
+<p id="coverage" class="subtle" style="margin-top:8px"></p></section>
+</div>
+<section class="panel" id="review"><div class="split"><h2>回到场上看决策</h2><small>比分按参测方在前排列，区分常规赛和加赛判胜</small></div><div class="bargrid" id="examples"></div><p class="subtle">示例按事件和胜负挑选，用于看动作。整体效果以全量配对为准。回放可切换预测时域、停止在停车观察事件，并单独隐藏赛后真值。</p></section>
+<section class="panel"><div class="split"><h2>分组成绩与动作</h2><label class="subtle">查看阵营　<select id="colour"><option value="all">红白合并</option><option value="red">红方</option><option value="white">白方</option></select></label></div><div id="table" class="scroll"></div>
+<p class="subtle">对阵顺序为参测策略 / 对手。混合指 V6.1，联合指 V6.2，单推指 V7.0 搜索一层。固定组使用定长等待与匀速让行。无折减组保留其余 V7.1 动作，仅关闭对受争抢棋位的折减。</p></section>
+<section class="panel"><div class="split"><h2>配对差异与 95% 区间</h2><small>同一随机种子下的红、白两场一起重采样</small></div><div id="paired" class="scroll"></div><div class="subtle" id="pairnote"></div></section>
+<section class="panel" id="cases"><div class="split"><h2>逐局核对</h2><small id="count"></small></div>
+<div class="tools filters"><select id="arm" aria-label="筛选策略"></select><select id="winner" aria-label="筛选结果"><option value="">全部结果</option><option value="1">胜局</option><option value="0">失利</option></select>
+<select id="type" aria-label="按事件筛选"><option value="">全部事件</option><option value="7">两车接触</option><option value="9">停车观察</option><option value="10">提前退出</option><option value="13">棋位折减</option></select>
+<input id="jump" placeholder="编号或布局种子" aria-label="输入编号或布局种子"><button id="clear">清空筛选</button></div>
+<div class="scroll" id="games"></div><div class="split"><small>接触为常规赛中是否发生过两车接触。首推保留分按关联棋子在终场留区计。</small><div class="tools"><button id="prev">上一页</button><small id="pg"></small><button id="next">下一页</button></div></div>
+</section>
+<section class="panel"><h2>本批数据与统计口径</h2><div class="csv" id="raw"></div><details><summary>如何解读预测精度与比赛成绩</summary>
+<ul class="notes">
+<li>每个布局固定棋位、物理参数和观测扰动。参测策略各执一色，和同一类对手交手。净分按常规赛计算，胜率包括金球及按质量判胜。</li>
+<li>主指标先在各颜色、各共同对手内求新旧策略净分差，再对红白和两类对手等权平均。按独立布局做 3,000 次有放回抽样，给出 2.5% 至 97.5% 分位数。少于 10 组不显示区间。</li>
+<li>对手轨迹每 200 ms 采样一次，只比较同一帧可用的两种预测，复位与终场不跨越。图中为欧氏位置误差的帧平均值。误差表另列按局和种子平均的差值区间。</li>
+<li>速度一致性是短期运动是否平稳的指标。行为标签由位置和运动特征推断，不代表对手的真实控制命令。误差不等同于分类准确率。</li>
+<li>同一推送的关联分可能受两车共同作用。推送次数、保留分、等待以及额外减速时间用于解释行为，不能相加替代裁判判分。额外减速和等待可能重合。</li>
+<li>物理与相机参数来自桌面假设，棋子身份及分值由模拟观测提供。数据没有评估 YOLO、IMU、串口、真实车辆和现场裁判。</li></ul></details></section>
+<div class="footer" id="foot"></div>
+</main>
+<script id="payload" type="application/json">__PAYLOAD71__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),data=JSON.parse($('payload').textContent),A=data.arms;
+const num=(x,n=2)=>x==null?'—':Number(x).toFixed(n), fmt=x=>Number(x).toLocaleString('zh-CN');
+const pct=x=>x==null?'—':num(100*x,1)+'%', sign=(x,n=2)=>x==null?'—':(x>0?'+':'')+num(x,n);
+const ratio=k=>['win','contact','first_block'].includes(k);
+const display=(k,x)=>ratio(k)?pct(x):num(x);
+const delta=(k,x)=>ratio(k)?sign(100*x,1)+' pp':sign(x);
+const ci=(k,a)=>!a||a[1]==null?'组数不足，未估计区间':(ratio(k)?'['+num(a[1]*100,1)+', '+num(a[2]*100,1)+'] pp':'['+num(a[1])+', '+num(a[2])+']');
+const options=(pairs)=>pairs.map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('');
+const cell=(arr)=>'<tr>'+arr.map(t=>'<td>'+t+'</td>').join('')+'</tr>';
+const table=(labels,rows)=>'<table><thead><tr>'+labels.map(k=>'<th>'+k+'</th>').join('')+'</tr></thead><tbody>'+rows.map(cell).join('')+'</tbody></table>';
+let sheets=[],sheet,m,g,r,rows,page=0;
+for(const item of data.runs)for(const group of item.summary.widths)sheets.push({item,group});
+sheets.sort((a,b)=>a.group.width-b.group.width);
+const total=data.runs.reduce((n,x)=>n+x.summary.games,0);
+$('total').textContent='桌面物理仿真 · '+fmt(total)+' 场';
+$('tabs').innerHTML=sheets.map((x,i)=>'<button data-i="'+i+'">'+x.group.width+' mm'+(x.group.width===440?' · 密集':'')+'</button>').join('');
+for(const b of $('tabs').children)b.onclick=()=>switchGroup(+b.dataset.i);
+function card(title,value,unit,note){return '<article class="metric"><b>'+title+'</b><div class="big">'+value+'<em>'+unit+'</em></div><small>'+note+'</small></article>'}
+function switchGroup(i){
+ sheet=sheets[i];r=sheet.item;m=r.summary;g=sheet.group;
+ rows=r.rows.filter(row=>+row[0].split('-')[1]===g.width);
+ for(const [j,b] of Array.from($('tabs').children).entries())b.setAttribute('aria-pressed',String(j===i));
+ $('intro').textContent=g.width+' mm 初始布棋区 · '+m.n+' 组布局，交换红白双方 · 本档 '+fmt(rows.length)+' 场 · '+(m.drive==='c'?'C99 控制器':'Python 简化底盘');
+ const common=g.comparisons.common,head=g.table.head,main=g.table.rival||head||Object.values(g.table)[0],
+       fc=g.error?.values.find(e=>e.mode==='all'&&e.horizon===1000);
+ $('metrics').innerHTML=(common?card('两类共同对手 · 净分变化',sign(common.net[0]),'分','配对 95% 区间 '+ci('net',common.net)):
+   card('参测方 · 场均净分',sign(main.net),'分',fmt(main.games)+' 场对局'))+
+   (head?card('直接对 V7.0 · 胜率',pct(head.win),'',head.wins+' 胜 / '+(head.games-head.wins)+' 负　净分 '+sign(head.net)):
+    card('参测方 · 胜率',pct(main.win),'',main.wins+' 胜 / '+(main.games-main.wins)+' 负'))+
+   card(g.table.rival?'对混合策略 · 接触率':'参测方 · 接触率',pct(main.contact),'',main.contacts+' / '+main.games+' 场有接触'+(g.table.guard&&g.table.rival?'　旧版 '+pct(g.table.guard.contact):''))+
+   (fc?card('1 秒预测 · 平均误差',num(fc.intent,1),'mm','同帧匀速 '+num(fc.cv,1)+' mm　差 '+sign(fc.gap,1)+' mm'):card('退让观察',num(main.holds),'次/场','本组未记录完整行为预测'));
+ $('mode').innerHTML=options(Array.from(new Set((g.error?.values||[]).map(x=>x.mode))).map(k=>[k,data.modes[k]]));
+ $('mode').disabled=!g.error;
+ $('arm').innerHTML=options([['','全部对阵'],...Object.keys(g.table).map(v=>[v,A[v]])]);
+ $('raw').innerHTML=['分组统计.csv','配对差异.csv','预测误差.csv','对局明细.csv','统计摘要.json','manifest.json','games.jsonl.gz'].map(name=>'<a download href="'+encodeURI(r.prefix+name)+'">'+name+' ↓</a>').join('');
+ $('foot').textContent='V7.1　总种子 '+m.master+'　'+m.profile+'　决策与仿真指纹 '+m.contest;
+ compare();curve();examples();fullTable();paired();reset();
+}
+function compare(){
+ const k=$('metric').value,C=g.comparisons;
+ const pairs=[['混合策略','guard','rival'],['联合推送','guard62','rival62'],['单推','guard1','rival1'],['关闭侧翼偏好','guardFlat','rivalFlat']].filter(([t,a,b])=>g.table[a]&&g.table[b]);
+ const vs=pairs.length?pairs.flatMap(x=>x.slice(1)):Object.keys(g.table);
+ const values=vs.map(v=>g.table[v][k]),low=Math.min(0,...values),high=ratio(k)?1:Math.max(.01,...values);
+ const zero=100*(0-low)/(high-low);
+ function bar(v,caption,old){
+  const value=g.table[v][k],end=100*(value-low)/(high-low);
+  return '<div class="measure"><span>'+caption+'</span><div class="track"><i class="'+(old?'oldfill':'')+'" style="left:'+Math.min(zero,end)+'%;width:'+Math.abs(zero-end)+'%"></i><b style="left:'+zero+'%"></b></div><strong>'+display(k,value)+'</strong></div>';
+ }
+ $('bars').innerHTML=pairs.length?pairs.map(([title,a,b])=>'<div class="barset"><h3><span>对'+title+'</span><span>变化 '+delta(k,g.table[b][k]-g.table[a][k])+'</span></h3>'+bar(a,'V7.0',true)+bar(b,'V7.1',false)+'</div>').join(''):vs.map(v=>bar(v,A[v],v.startsWith('guard'))).join('');
+ const d=C.common?.[k],box=$('conclusion');box.className='inset neutral';
+ if(d){
+   const improving=k==='contact'?d[2]<0:d[1]>0,weakening=k==='contact'?d[1]>0:d[2]<0;
+   box.className='inset'+(improving?'':weakening?' warn':' neutral');
+   box.textContent='对混合与联合两类对手等权计算，'+$('metric').selectedOptions[0].textContent+'变化 '+delta(k,d[0])+'，95% 区间 '+ci(k,d)+'。'+(d[1]==null?'仅作小样本演示。':improving?'区间支持改善。':weakening?'区间显示退步。':'区间包含零，方向尚不确定。');
+ }else box.textContent='每组参测策略均交换红白双方。首推保留分统计该次推送关联棋子在常规赛结束时仍留在己方得分区的分值。';
+}
+function curve(){
+ const info=g.error,box=$('explain');
+ if(!info){$('curve').innerHTML='';box.textContent='所选批次没有 V7.1 的有效预测。';$('coverage').textContent='';return}
+ const es=info.values.filter(q=>q.mode===$('mode').value);
+ if(!es.length){$('curve').innerHTML='';box.textContent='当前行为没有可核对的未来观测。';$('coverage').textContent='';return}
+ const max=Math.max(20,Math.ceil(Math.max(...es.map(e=>Math.max(e.intent,e.cv)))/40)*40);
+ const x=j=>58+(j/(Math.max(1,es.length-1)))*401,y=v=>158-v/max*132;
+ let body='<text x="2" y="12">mm</text>';
+ for(let i=0;i<=4;i++){
+   const y1=y(i*max/4);
+   body+='<path d="M43 '+y1+' H501" stroke="#dae4eb"/><text x="36" y="'+(y1+4)+'" text-anchor="end">'+num(i*max/4,0)+'</text>';
+ }
+ es.forEach((e,j)=>body+='<text x="'+x(j)+'" y="180" text-anchor="middle">'+num(e.horizon/1000,1)+' s</text>');
+ for(const [k,col,dash] of [['cv','#687e99','6 5'],['intent','#006e61','0']]){
+   body+='<polyline points="'+es.map((e,j)=>x(j)+','+y(e[k])).join(' ')+'" fill="none" stroke="'+col+'" stroke-width="3" stroke-dasharray="'+dash+'"/>';
+   es.forEach((e,j)=>{
+     const xx=x(j),yy=y(e[k]);
+     body+='<circle cx="'+xx+'" cy="'+yy+'" r="4.3" fill="'+col+'" stroke="#fff" stroke-width="1.2"><title>'+num(e[k],2)+' mm / '+fmt(e.n)+' 次</title></circle>';
+     if(j===es.length-1){
+       const yy1=k==='cv'?Math.min(y(e.intent),y(e.cv))-8:Math.max(y(e.intent),y(e.cv))+18;
+       body+='<text x="'+(xx+3)+'" y="'+yy1+'" style="fill:'+col+';font-weight:700">'+num(e[k],1)+'</text>';
+     }
+   })
+ }
+ $('curve').innerHTML='<svg viewBox="0 0 518 190" class="chart" role="img" aria-label="分时域位置误差">'+body+'</svg>';
+ const e=es.find(q=>q.horizon===1000)||es.at(-1);
+ box.className='inset'+(e.gap<0?'':' warn');
+ box.textContent=data.modes[e.mode]+' · '+num(e.horizon/1000,1)+' 秒后，行为预测 '+num(e.intent,1)+' mm，匀速 '+num(e.cv,1)+' mm。误差'+(e.gap<=0?'减少 ':'增加 ')+num(Math.abs(e.gap),1)+' mm。';
+ $('coverage').textContent='本模式此时域 '+fmt(e.n)+' 次比较 · 全部 V7.1 采样覆盖 '+pct(info.coverage)+'。曲线使用同一组实际轨迹。';
+}
+function examples(){
+ const items=rows.filter(x=>Object.hasOwn(r.examples,x[0]));
+ $('examples').innerHTML=items.map(a=>'<a class="case" href="'+encodeURI(r.prefix+'回放/'+a[0]+'.html')+'"><b>'+r.examples[a[0]]+' ↗</b><div class="score">'+a[4]+' ∶ '+a[5]+' <span class="'+(a[6]?'good':'bad')+'">'+(a[6]?'胜':'负')+'</span></div><span>'+A[a[2]]+' · 执'+(a[3]?'白':'红')+'</span><small>'+a[0]+' · '+a[1]+'</small></a>').join('')||'<span class="subtle">本档未附回放，可用单局入口和下方种子重放。</span>';
+}
+function fullTable(){
+ const team=$('colour').value;
+ $('table').innerHTML=table(['参测 / 对手','场数','胜率','己方分','对方分','净分','接触率','首推保留分','首推占道','停车观察/场','提前退出/场','减速秒/场'],
+ Object.entries(g.table).map(([v,q])=>{
+  const s=team==='all'?q:q[team];
+  return [A[v],team==='all'?q.games:q.games/2,pct(s.win),num(s.own),num(s.other),'<b>'+sign(s.net)+'</b>',pct(s.contact),num(s.first),pct(s.first_block),num(s.holds),num(s.evade),num(s.reserve)];
+ }));
+}
+function paired(){
+ function displayName(k){if(k==='common')return '共同对手 · 等权平均';const [a,b]=k.split('-');return A[a]+' 减 '+A[b]}
+ const labels=Object.keys(g.comparisons).filter(k=>k!=='head').sort((a,b)=>(b==='common')-(a==='common'));
+ $('paired').innerHTML=labels.length?table(['新策略减参照组','净分差','95% 区间','胜率差','95% 区间','接触率差','95% 区间'],labels.map(k=>[displayName(k),...['net','win','contact'].flatMap(m=>[delta(m,g.comparisons[k][m][0]),ci(m,g.comparisons[k][m])])])):'当前组合没有完整配对。';
+ const h=g.comparisons.head;
+ $('pairnote').textContent='pp 表示百分点。净分与胜率差越高越好，接触率差越低越好。'+(h?'直接对决单独计算，净分差 '+sign(h.net[0])+'，95% 区间 '+ci('net',h.net)+'。':'');
+}
+function reset(){
+ for(const k of ['arm','type','winner','jump'])$(k).value='';
+ page=0;games();
+}
+function games(){
+ const v=$('arm').value,w=$('winner').value,t=$('type').value,q=$('jump').value.trim().toLowerCase();
+ const matches=rows.filter(x=>(!v||v===x[2])&&(!w||w===String(x[6]))&&(!t||x[Number(t)]>0)&&(!q||x[0].toLowerCase().includes(q)||String(x[1]).includes(q)));
+ const len=12,last=Math.max(0,Math.ceil(matches.length/len)-1);
+ page=Math.max(0,Math.min(last,page));$('prev').disabled=page===0;$('next').disabled=page===last;
+ $('pg').textContent=(page+1)+' / '+(last+1);$('count').textContent=fmt(matches.length)+' / '+fmt(rows.length)+' 场';
+ $('games').innerHTML=matches.length?table(['编号','种子','参测 / 对手','执色','常规赛','结果','接触','首推保留','停车观察','提前退出','等待秒','减速秒','折减定线'],matches.slice(page*len,page*len+len).map(a=>[
+ Object.hasOwn(r.examples,a[0])?'<a href="'+encodeURI(r.prefix+'回放/'+a[0]+'.html')+'">'+a[0]+' ↗</a>':a[0],a[1],A[a[2]],a[3]?'白':'红',a[4]+' ∶ '+a[5],(a[6]?'胜':'负')+({mass:' · 质量',gold:' · 金球'}[a[14]]||''),a[7]?'<b class="bad">有</b>':'无',a[8],a[9],a[10],num(a[11]),num(a[12]),a[13]])):'没有符合条件的对局。';
+}
+$('prev').onclick=()=>{page--;games()};$('next').onclick=()=>{page++;games()};
+for(const name of ['arm','winner','type','jump'])$(name).oninput=()=>{page=0;games()};
+$('clear').onclick=reset;$('colour').onchange=fullTable;$('metric').onchange=compare;$('mode').onchange=curve;
+switchGroup(0);
+</script>
+</body>
+</html>

@@ -10,7 +10,7 @@ ABLATIONS=(('rival','fixed'),('rival62','fixed62'),('head','fixedHead'),
            ('rival','safe'),('rival','hold'))
 PRIMARY=('net','win','contact')
 SECONDARY=('own','other','first','first_block','wait','holds','reserve','recovered',
-           'attempts','resets','stops','held','observed','predicted','contested','exposed')
+           'attempts','resets','stops','held','observed','predicted','contested','exposed','evade')
 
 
 def observation(row):
@@ -30,7 +30,7 @@ def observation(row):
                 stops=int(any(t['halt'] for t in row['teams'])),
                 held=c.get('retain_ms',0)/1000,observed=c.get('observed',0),
                 predicted=c.get('predicted',0),contested=c.get('contest_plans',0),
-                exposed=c.get('exposed_anchor',0))
+                exposed=c.get('exposed_anchor',0),evade=c.get('evade',0))
 
 
 def average(rows):
@@ -112,6 +112,8 @@ def summary(meta,rows):
             games=list(group.values())
             table[name]=dict(games=len(games),wins=sum(q['win'] for q in games),
                              contacts=sum(q['contact'] for q in games),
+                             count_stops=sum(q['stops'] for q in games),
+                             count_resets=sum(q['resets'] for q in games),
                              red=average([q for k,q in group.items() if k[1]==0]),
                              white=average([q for k,q in group.items() if k[1]==1]),
                              **average(games))

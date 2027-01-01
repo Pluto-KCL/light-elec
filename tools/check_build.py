@@ -32,7 +32,10 @@ def main():
     if args.quick:
         run(ALGO, *py, 'review_log70.py', 'fixtures/v70_mid_white.jsonl',
             '--team', 'white', '--summary')
-        run(ALGO, *py, '-m', 'unittest', '-q', 'test_feedback')
+        run(ALGO, *py, 'review_log71.py', 'fixtures/crossing_red.jsonl',
+            '--team', 'red', '--summary')
+        run(ALGO, *py, '-m', 'unittest', '-q', 'test_feedback',
+            'test_intent71', 'test_v71.Online')
     else:
         run(ALGO, *py, '-m', 'unittest', 'discover', '-p', 'test_*.py', '-q')
     print('Desktop checks passed.')
