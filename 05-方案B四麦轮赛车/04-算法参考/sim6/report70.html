@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V7.0 · 期望得分与动态搜索</title>
+<style>
+:root{--bg:#f0f4f6;--fg:#152f42;--slate:#526b7c;--teal:#04675d;--green:#067667;--light:#e4f4ef;--line:#d8e2e7;--amber:#965116;--navy:#0d2c40}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.65 'Microsoft YaHei UI','PingFang SC',sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1280px;margin:auto;padding:18px 22px 30px}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,3vw,31px);line-height:1.45;margin:4px 0 9px}h2{font-size:19px;margin:3px 0 8px}h3{font-size:15px}
+a{color:var(--teal);font-weight:600;text-decoration:none}a:hover{text-decoration:underline}
+header,.row,nav,.between,.sample,.controls{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+header,.between,.sample{justify-content:space-between}header{margin:0 1px 14px}.badge,.kicker{font-weight:700;font-size:12px;letter-spacing:.05em;color:var(--teal)}
+header strong{letter-spacing:.05em;font-size:15px}.badge{background:#daede7;border-radius:6px;padding:3px 7px}
+small,.sub,footer,.muted{color:var(--slate);font-size:12px}p{color:var(--slate);margin:5px 0 10px}small{display:block}
+.hero,section{border-radius:16px;background:white;padding:18px 21px;border:1px solid var(--line);margin-bottom:14px;min-width:0}
+.hero{background:var(--navy);padding:22px 26px 20px;border:0;color:white}
+.hero .kicker{color:#7cdac5}.hero p,.hero small{color:#c9dbe5}nav{margin-top:17px}
+.hero a{color:#f3fffc;border:1px solid #5b8192;border-radius:7px;padding:7px 13px}
+.hero a:first-child{color:#0c4039;background:#d4f5eb;border-color:#d4f5eb}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px;margin:20px 0 5px}
+.kpis div{padding-left:15px;border-left:1px solid #4b6a7c;min-width:0}.kpis b{display:block;font:700 30px/1.4 Consolas,monospace;color:#9de6d3}
+table{border-collapse:collapse;text-align:right;width:100%;white-space:nowrap;font-size:13px}th,td{padding:9px 9px;border-bottom:1px solid #e0e8ec}
+td:first-child,th:first-child{text-align:left}th{background:#f0f5f7;font-weight:500;color:var(--slate);font-size:12px}
+tr.focus{background:var(--light);color:var(--teal);font-weight:650}.scroll{overflow:auto;min-width:0}
+button,select,input{font:inherit;color:var(--fg);background:white;border:1px solid #b8cbd4;border-radius:7px;padding:6px 10px;max-width:100%}
+button,select{cursor:pointer}button:hover{border-color:var(--teal);background:#edf5f2}
+button.active{border-color:var(--teal);background:var(--teal);color:white}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #ffbc53;outline-offset:2px}
+#tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tint{background:#eff6f8;border-radius:9px;padding:11px 14px;color:#274e5e;font-size:13px;margin:12px 0 2px}
+.grid{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,1fr);gap:14px}.good{color:var(--green)}.negative{color:var(--amber)}
+.stack{height:21px;border-radius:6px;display:flex;overflow:hidden;margin:10px auto 5px;gap:1px}.stack i{display:block}
+.legend{display:flex;flex-wrap:wrap;gap:7px 14px;font-size:12px;margin-bottom:12px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}.measure{min-width:110px;position:relative;height:16px;background:linear-gradient(to right,transparent calc(50% - .6px),#7a94a0 calc(50% - .6px),#7a94a0 calc(50% + .6px),transparent calc(50% + .6px))}
+.measure i,.measure b{position:absolute;height:2px;top:7px;display:block;background:currentColor}
+.measure b{transform:translateX(-50%);top:3px;border-radius:50%;width:10px;height:10px;box-shadow:0 0 0 1px white}
+.pair{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin:11px 0}.pair article{min-width:0}
+.samples{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:9px;margin-top:13px}
+.sample{border-radius:9px;border:1px solid var(--line);padding:11px;display:block}
+.sample b{font-size:16px;letter-spacing:.02em;color:var(--navy);display:block}.sample span{font-size:13px}.sample:hover{background:#f3f9f7}
+#inspect{border-top:3px solid var(--green)}.controls{margin-top:12px}.controls input{width:78px}.controls label{font-size:12px;color:var(--slate)}
+#scoreline{margin:14px 0}.score{font:700 24px/1.2 Consolas,monospace;color:var(--navy)}
+.depth{display:inline-block;border-radius:5px;padding:1px 7px;background:#eaf1fa;color:#224c73;font-size:12px}
+#eventline{height:31px;margin:20px 0 23px;position:relative;border-radius:6px;background:repeating-linear-gradient(to right,#ccdce4 0 1px,#f0f5f7 1px 16.6666667%)}
+#eventline button{position:absolute;top:2px;color:white;transform:translateX(-50%);border:none;font-size:12px;width:26px;padding:0;height:27px;font-weight:bold}
+#eventline button:hover,#eventline button.here{outline:2px solid var(--navy);outline-offset:2px}
+#eventline span{position:absolute;top:31px;font-size:10px;color:var(--slate);transform:translateX(-50%)}
+.seq{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:7px 0}.chip{border:1px dashed #96adb8;padding:5px 11px;border-radius:7px}
+.chip.first{color:white;background:var(--teal);border:1px solid var(--teal)}
+#steps button{font-size:12px;padding:2px 7px}.out{display:flex;gap:9px;align-items:center;margin-top:12px}
+code{padding:7px 9px;border:1px solid var(--line);border-radius:6px;overflow-wrap:anywhere;flex:1;font-size:12px;user-select:all}
+footer{padding:5px 1px;line-height:1.8}.downloads{display:flex;gap:8px 17px;flex-wrap:wrap}
+@media(max-width:980px){.grid,.pair{grid-template-columns:1fr}.grid{gap:0}.kpis{grid-template-columns:1fr 1fr}}
+@media(max-width:650px){main{padding:10px}.hero,section{padding:14px}.kpis{gap:14px 6px}.kpis b{font-size:23px}.kpis div{padding-left:8px;font-size:13px}h2{font-size:17px}nav a{font-size:12px}.controls label{max-width:100%}.row,nav{gap:7px}.samples{grid-template-columns:1fr 1fr}.sample span{font-size:12px}.sample{padding:9px}.sample b{font-size:14px}td,th{padding:8px 6px}.out{flex-wrap:wrap}}
+@media print{body{background:white}.hero{print-color-adjust:exact}section{break-inside:avoid}#tabs,nav,.out{display:none}.grid,.pair{display:block}}
+</style></head><body>
+<main><header><div class="row"><strong>光电象棋 · 方案 B</strong><span class="badge">V7.0</span></div><span class="sub" id="total"></span></header>
+<div id="tabs" aria-label="切换实验场景"></div>
+<div class="hero"><div class="kicker" id="eyebrow"></div>
+<h1>期望得分与动态搜索深度</h1><p id="abstract"></p><div class="kpis" id="kpis"></div>
+<nav><a id="dual" hidden>同局双屏复盘 ↗</a><a id="try" href="固定观测试算.html" hidden>固定观测试算 ↗</a><a href="#inspect">逐推复盘 ↓</a><a href="#horizon">搜索深度 ↓</a><a href="#forecast">预测误差 ↓</a><a href="#downloads">数据表 ↓</a></nav></div>
+<section><div class="kicker">01　整场对抗</div><h2>换成新策略，能多拿多少分？</h2>
+<p>同一组布棋和扰动条件各执红白一次。下表按对手分组，胜负含加赛，得分看常规赛。接触率表示两车有过接触的场次占比。</p>
+<div class="scroll" id="overall"></div><div class="tint" id="same"></div></section>
+<div class="grid"><section id="horizon"><div class="kicker">02　计算开销</div><h2>实际往后看了几推？</h2>
+<div id="depthbar"></div><div class="scroll" id="depths"></div><div id="depthnote" class="tint"></div>
+<details id="timed" style="margin-top:12px"><summary style="cursor:pointer;color:#00695d">按剩余时间核对第二推</summary><div id="timebins" class="scroll"></div><p class="sub" id="timelabel"></p></details></section>
+<section><div class="kicker">03　配对差</div><h2>哪些改动影响了净胜分？</h2>
+<p>点为左项减右项的平均净胜分差，横线为 95% 区间，中线为零。两者均对阵相同对手。</p>
+<div id="effects" class="scroll"></div><div class="tint" id="uncert"></div></section></div>
+<section id="forecast"><div class="between"><div><div class="kicker">04　期望与实际</div><h2>对同一次推送，估分准了多少？</h2></div>
+<select id="view" aria-label="选择对阵"></select></div><div id="errors" class="scroll"></div>
+<div class="tint" id="errnote"></div><p class="sub">几何分来自 V6.2 推线覆盖估计。实际关联分要求己棋与车辆直接或连锁接触、移动至少 67 mm 且在窗口内新进本门。一个棋子可以多次入门，关联分不能累加为终场得分。</p></section>
+<section id="inspect"><div class="kicker">05　查看任一场</div><h2>从开局到终场，哪一推改变了选择？</h2>
+<div id="compare"></div><details id="samplearea"><summary style="cursor:pointer;margin-top:12px;color:#075b52">展开精选完整回放</summary><div id="samples" class="samples"></div></details>
+<div class="controls"><label>对阵 <select id="arm"></select></label><button id="prev">上一组</button>
+<label>组号 <input id="block" type="number" min="1" value="1"></label><button id="next">下一组</button>
+<select id="side" aria-label="选择参测颜色"><option value="0">执红</option><option value="1">执白</option></select></div>
+<div id="scoreline" class="between"></div><div id="eventline"></div><div id="explain" class="tint"></div><div class="scroll" id="steps"></div>
+<div class="out"><code id="cmd"></code><button id="copy">复制复现命令</button></div>
+<p class="sub">圆角标记数字为推送次序，绿色代表有关联得分。表中棋子编号从 1 开始，点击起推时间可查看当次决策。复现命令在工程的 04-算法参考 目录执行。</p></section>
+<section id="downloads"><div class="kicker">06　数据与口径</div><h2>原始记录与复算</h2><div class="downloads" id="csv"></div>
+<div id="extra" hidden><p>全项目另附 <a href="桌面计时/选线计时汇总.csv">五种策略桌面计时</a>、<a href="实验设计.json">首轮设计</a>、<a href="复验设计.json">受限改选复验设计</a> 和 <a href="开发筛选记录.csv">开发筛选记录</a>。追加复验使用新开局，单独统计。</p></div>
+<div id="facts" class="tint"></div></section>
+<footer>仅供离线对照。车辆使用有延迟和噪声的合成全场观测。推力、滑移、相机盲区与板端耗时还需实车验证。置信区间按随机种子成组重抽 3,000 次，样本少于 10 组不报区间，探索性比较未作多重校正。</footer>
+</main>
+<script type="application/json" id="experiment">__EXPERIMENT__</script>
+<script>
+'use strict';
+const E=JSON.parse(document.getElementById('experiment').textContent);
+const trials=E.batches||[E],el=k=>document.getElementById(k);
+if(E.dual){el('dual').hidden=false;el('dual').href=E.dual;el('try').hidden=false;el('extra').hidden=false}
+const why={gold:'金球决胜',last_target:'仅一个可选目标',fixed:'固定深度对照',clock:'时间有限',break:'密堆开局',uncertain:'存在干扰',short:'余时或置信度受限',medium:'中等前瞻',close_values:'多个候选价值接近'};
+const color=['#8aabc0','#4d85ac','#186780','#038270'];
+const known=x=>x!==null&&x!==undefined&&Number.isFinite(x);
+const fmt=(x,d=2)=>known(x)?(Math.round((x+Math.sign(x)*1e-10)*10**d)/10**d).toFixed(d):'—';
+const sign=x=>known(x)?(x>0?'+':'')+fmt(x):'—';
+const pct=x=>known(x)?fmt(x*100,2).replace(/\.?0+$/,'')+'%':'—';
+const ci=(v,prop=false)=>!v||!known(v[1])?'样本不足':(prop?pct:sign)(v[1])+' ～ '+(prop?pct:sign)(v[2]);
+const sep=x=>x.toLocaleString('zh-CN');
+const input=(x,k)=>'<option value="'+x+'">'+k+'</option>';
+const table=(labels,rows)=>'<table><thead><tr>'+labels.map(k=>'<th>'+k+'</th>').join('')+'</tr></thead><tbody>'+rows.map(([style,cols])=>'<tr class="'+style+'">'+cols.map(k=>'<td>'+k+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const chip=id=>('帅车车马马炮炮相相仕仕兵兵兵兵兵将车车马马炮炮象象士士卒卒卒卒卒')[id]+(id+1);
+const faces=ids=>ids.map(chip).join('、')||'无';
+const kpi=(title,value,sub)=>'<div>'+title+'<b>'+value+'</b><small>'+sub+'</small></div>';
+const paths=trials.flatMap((t,i)=>t.stats.meta.widths.map(w=>[i,w]));
+const header=trials.map(t=>t.stats.games).reduce((a,b)=>a+b,0);
+el('total').textContent=sep(header)+' 场仿真　·　'+sep(trials.reduce((s,t)=>s+t.stats.actions,0))+' 次常规赛推送';
+let t,w,s,arms,delta,meta,schedules,selection,rows,cur;
+const name=v=>({guard:'V7.0 受限改选',v7:'V7.0 首版动态',joint:'V6.2 联合推送',auto:'原策略',flat:'flat',greedy:'固定单推',deep:'固定四层',frozen:'关闭开局复选',nominal:'关闭执行折减',plain:'关闭补充脱困'})[v]||v;
+const matchup=k=>t.pairs[k].map(name).join(' 对 ');
+function activate(j){
+ selection=j;
+ const path=paths[j];t=trials[path[0]];w=path[1];s=t.stats.widths[w];meta=t.stats.meta;arms=s.arms;delta=s.diffs;
+ el('tabs').innerHTML=paths.map(([idx,v],i)=>'<button class="'+(i===j?'active':'')+'" aria-pressed="'+(i===j)+'">'+(trials[idx].title||'本地对照')+' · '+v+' mm</button>').join('');
+ [...el('tabs').children].forEach((b,i)=>b.onclick=()=>activate(i));
+ const keys=meta.variants,main=arms.guard||arms.v7||arms[keys[0]],direct=arms.guard62||arms.duel7,d=delta[arms.guard?'guard-joint':'v7-joint'],ref=arms.joint;
+ el('eyebrow').textContent=(t.title||'本地对照')+'　/　布棋边长 '+w+' mm　/　'+meta.n+' 组开局　/　'+sep(2*meta.n*keys.length)+' 场';
+ el('abstract').textContent=arms.guard?'本批是看到首轮结果后追加的独立复验。受限改选会在前瞻建议换线时复算单推，若损失眼前分、风险升高或下一目标可能移位，则保留原线。':'V7.0 根据单推期望分、耗时和后续机会选线。开局争道或时间紧时缩短搜索，稳定局面最多看四推。下方先看直接交手，再看面对同一对手的配对差。';
+ let cards='';
+ if(direct)cards+=kpi('直接对 V6.2 胜率',pct(direct.win[0]),direct.wins+' / '+direct.n+' 场 · '+(known(direct.win[1])?'95% 区间 '+ci(direct.win,true):'胜负含加赛'))+kpi('直接对 V6.2 净胜分',sign(direct.diff[0]),'95% 区间 '+ci(direct.diff));
+ else cards+=kpi('首组对阵胜率',pct(arms[keys[0]].win[0]),matchup(keys[0]))+kpi('首组对阵净胜分',sign(arms[keys[0]].diff[0]),'95% 区间 '+ci(arms[keys[0]].diff));
+ if(d)cards+=kpi('同对手下净胜分变化',sign(d.diff[0]),(arms.guard?'受限改选':'首版动态')+' 减 V6.2 · 均对原策略')+kpi('对原策略首推成功率',pct(main.first_success[0]),'V6.2 为 '+pct(ref.first_success[0]));
+ else cards+=kpi('参测车均分',fmt(main.mean),matchup(arms.guard?'guard':arms.v7?'v7':keys[0]))+kpi('车车接触率',pct(main.hit[0]),'至少发生一次接触');
+ el('kpis').innerHTML=cards;
+ const sorted=keys.slice().sort((a,b)=>['auto','joint','flat','greedy','deep'].indexOf(t.pairs[a][1])-['auto','joint','flat','greedy','deep'].indexOf(t.pairs[b][1]));
+ el('overall').innerHTML=table(['参测策略','对手','胜场 / 场次','胜率','己方均分','对手均分','净胜分','首推成功','后续密堆每推分','10 分棋保留','接触率'],sorted.map(k=>{
+  const a=arms[k],p=t.pairs[k];return [(arms.guard?k==='guard'||k==='guard62':k==='v7'||k==='duel7')?'focus':'',[name(p[0]),name(p[1]),a.wins+' / '+a.n,pct(a.win[0]),fmt(a.mean),fmt(a.opponent),sign(a.diff[0]),pct(a.first_success[0]),fmt(a.dense.points),pct(a.leader),pct(a.hit[0])]];
+ }));
+ el('same').textContent=d?'面对相同的 V6.1 原策略，'+(arms.guard?'受限改选':'首版动态')+'比 V6.2 场均得分变化 '+sign(d.sc[0])+' 分，净胜分变化 '+sign(d.diff[0])+' 分，95% 区间 '+ci(d.diff)+'。逐局配对后提高 '+d.up+' 次、持平 '+d.equal+' 次、降低 '+d.down+' 次。10 分棋保留要求本车曾关联推入，且终场仍有效。':'10 分棋保留要求本车曾关联推入，且终场仍有效。';
+ drawDepth();
+ const possible=keys.filter(k=>arms[k].covered);
+ el('view').innerHTML=possible.map(k=>input(k,matchup(k))).join('');
+ if(possible.includes('guard'))el('view').value='guard';else if(possible.includes('v7'))el('view').value='v7';
+ el('view').onchange=quality;el('view').hidden=!possible.length;quality();
+ schedules=t.games.filter(a=>a[3]===w);rows=new Map(schedules.map(r=>[r[4]+'_'+r[1]+'_'+r[5],r]));
+ el('arm').innerHTML=keys.map(k=>input(k,matchup(k))).join('');
+ el('block').max=meta.n;
+ const demos=schedules.filter(a=>t.samples[a[0]]);
+ el('samplearea').hidden=!demos.length;el('samplearea').open=demos.length>0&&demos.length<=4;
+ el('compare').innerHTML=t.scenes?'<div class="samples">'+t.scenes.map((p,i)=>'<a class="sample" href="'+E.dual+'#case='+(i+1+(t.offset||0))+(p.focus?'&base='+(p.base||'greedy')+'&t='+p.focus/1000:'')+'"><span>'+p.title+' · 双屏 ↗</span><b>第 '+p.block+' 组 · 执'+(p.side?'白':'红')+'</b><small>'+(p.focus?'起推时刻 '+fmt(p.focus/1000)+' 秒':'相对 V6.2 净胜分差 '+sign(p.delta))+'</small></a>').join('')+'</div>':'';
+ el('samples').innerHTML=demos.map(a=>'<a class="sample" href="'+(t.prefix||'')+t.samples[a[0]]+'"><span>'+(t.titles?.[a[0]]||('第 '+a[1]+' 组 · '+matchup(a[4])))+' ↗</span><b>'+(a[5]?'白':'红')+'　'+a[6]+' ∶ '+a[7]+'</b><small>'+a[0]+' · 完整回放</small></a>').join('');
+ const start=demos.find(r=>r[0]===t.example)||demos.find(r=>r[4]==='guard')||demos.find(r=>r[4]==='v7')||schedules.find(r=>r[4]==='guard')||schedules.find(r=>r[4]==='v7')||schedules[0];
+ el('arm').value=start[4];el('block').value=start[1];el('side').value=start[5];inspect();
+ el('csv').innerHTML=t.tables.concat(['统计摘要.json','games.jsonl.gz','manifest.json']).map(f=>'<a href="'+(t.prefix||'')+f+'" download>'+f.replace('.csv','')+' ↓</a>').join('');
+ el('facts').textContent='当前批次 '+sep(t.stats.games)+' 场 · '+sep(t.stats.frames)+' 个核验帧 · '+sep(t.stats.actions)+' 次常规赛推送 · 随机种子 '+meta.master+' · '+(meta.drive==='c'?'motion.c':'简化控制')+' · Pymunk '+meta.pymunk+'。表格覆盖本批次全部布棋范围，比例按 0～1 保存。';
+}
+function drawDepth(){
+ const active=meta.variants.filter(k=>arms[k].covered>0),top=active.includes('guard')?'guard':active.includes('v7')?'v7':active[0],a=arms[top];
+ el('depthbar').innerHTML=a?'<span class="sub">'+matchup(top)+' · '+sep(a.covered)+' 次已起推的期望决策</span><div class="stack">'+a.count.depth.map((n,i)=>'<i style="background:'+color[i]+';width:'+100*n/a.covered+'%" title="'+(i+1)+' 层 · '+n+' 次"></i>').join('')+'</div><div class="legend">'+a.count.depth.map((n,i)=>'<span><i class="dot" style="background:'+color[i]+'"></i>'+(i+1)+' 层　'+pct(n/a.covered)+'</span>').join('')+'</div>':'本组没有期望分推送。';
+ const rows=active.filter(k=>t.pairs[k][1]===t.pairs[top][1]&&(['v7','greedy','deep'].includes(k)||k===top));
+ el('depths').innerHTML=a?table(['策略','平均展开','选中层数','场均节点','改选率'],rows.map(k=>{
+  const b=arms[k];return [k===top?'focus':'',[name(t.pairs[k][0]),fmt(b.mean_depth),fmt(b.mean_selected),fmt(b.nodes,1),pct(b.change_rate)]];
+ })):'';
+ const deep=arms.deep;
+ const bins=a?.followup||[];
+ el('timed').hidden=!bins.length;
+ if(bins.length){
+  const q=bins[0];
+  el('timebins').innerHTML=table(['余时','期望推数','平均层数','改选数','可比次推','目标一致率'],bins.map((x,i)=>[i?'':'focus',[x.label,x.n,fmt(x.depth),x.changed,x.checked,pct(x.share)]]));
+  el('timelabel').textContent=matchup(top)+' 共有 '+q.preview+' 次第二步预览，其中 '+q.checked+' 次有下一推可核对，'+q.same+' 次沿用预览目标。另按全部预览统计，'+q.entered+' 次预览棋已在本推关联入门。后续改选也可能是合理应对。';
+ }
+ el('depthnote').textContent=(a&&deep&&deep.nodes?'相比固定四层，'+name(t.pairs[top][0])+'场均展开节点变化 '+sign(100*(a.nodes/deep.nodes-1))+'%。':'')+'展开层数是实际搜索到的最深一层。选中层数是最佳序列的长度。场均节点含重规划，不含 A* 格点。改选率只计前瞻改变首选且该路线可达的推送。';
+ if(a?.guard){
+  const g=a.guard.reasons,refused=Object.entries(g).filter(([k])=>!['allow','same','only_route'].includes(k)).reduce((n,[k,c])=>n+c,0);
+  el('depthnote').textContent+=' 在已执行的推送中，额外复算单推 '+a.guard.second+' 次，接受改选 '+(g.allow||0)+' 次，保留单推 '+refused+' 次。';
+ }
+ const es=Object.entries(delta).filter(([k])=>!arms.guard||k.startsWith('guard-')),maximum=Math.max(1,...es.flatMap(([,d])=>d.diff.map(v=>Math.abs(v))))*1.05;
+ const label={v7:'首版动态',joint:'V6.2',deep:'固定四层',greedy:'只看一推',frozen:'关闭复选',plain:'关闭脱困增强',nominal:'关闭执行折减',duel:'V6.2 对 flat'};
+ el('effects').innerHTML=!es.length?'当前批次没有同对手配对。':table([arms.guard?'受限改选减参照':'V7.0 减参照','净胜分差','区间位置','95% 区间'],es.map(([key,d])=>{
+  const [mid,lo,hi]=d.diff,loc=x=>50+50*x/maximum;
+  const code=key.split('-')[1],tone=known(lo)&&lo>0?'#057263':known(hi)&&hi<0?'#a15218':'#668293';
+  const band='<div class="measure" style="color:'+tone+'">'+(known(lo)?'<i style="left:'+loc(lo)+'%;width:'+(loc(hi)-loc(lo))+'%"></i>':'')+'<b style="left:'+loc(mid)+'%"></b></div>';
+  return ['', [label[code]||code,sign(mid),band,ci(d.diff)]];
+ }));
+ const ref=delta[arms.guard?'guard-greedy':'v7-greedy'];
+ el('uncert').textContent=(ref?'相对固定单推，净胜分差 '+sign(ref.diff[0])+' 分，胜率差 '+sign(100*ref.win[0])+' 个百分点。':'')+'区间包含零时，差异方向还有不确定性。固定四层仍会在没有可行后继或剩余时间不足时提前停止。';
+}
+function quality(){
+ const v=el('view').value;
+ if(!v){el('errors').innerHTML='本对阵只有几何估值，不能比较期望误差。';el('errnote').textContent='';return}
+ const a=arms[v],q=a.quality,labels={all:'全部预测',first:'首推',later:'后续',dense:'后续密堆'};
+ el('errors').innerHTML=table(['推送阶段','推数','几何均分','期望均分','实际关联均分','几何绝对误差','期望绝对误差','预计入门率','实际入门率'],Object.keys(labels).filter(k=>q[k]).map(k=>{
+  const v=q[k];return [k==='all'?'focus':'',[labels[k],sep(v.n),fmt(v.raw),fmt(v.expected),fmt(v.gain),fmt(v.raw_mae),fmt(v.mae),pct(v.probability),pct(v.rate)]];
+ }));
+ el('errnote').textContent='共 '+a.attempts+' 次参测推送，期望预测覆盖 '+pct(a.coverage)+'。同推平均绝对误差变化 '+sign(q.all.mae_change[0])+' 分，95% 区间 '+ci(q.all.mae_change)+'。负值表示误差较小。首推和后续按实际起推排序，后续密堆为后续进攻的子集。';
+}
+function inspect(){
+ const block=Math.min(meta.n,Math.max(1,Math.floor(+el('block').value||1)));el('block').value=block;
+ const k=el('arm').value;cur=rows.get(k+'_'+block+'_'+el('side').value);
+ const a=cur,link=t.samples[a[0]],lead=a[8]?'胜':'负';
+ el('scoreline').innerHTML='<div><b>'+matchup(k)+'　'+(a[5]?'白':'红')+'车'+lead+'</b><small>'+a[0]+'　种子 '+a[2]+'　两车接触 '+a[10]+' 次</small></div><div class="row"><span class="score">'+a[6]+' ∶ '+a[7]+'</span><span class="sub">本车在前 · '+({regular:'常规赛',gold:'金球决胜',mass:'检录质量'}[a[9]])+'</span>'+(link?'<a href="'+(t.prefix||'')+link+'">完整回放 ↗</a>':'')+'</div>';
+ el('prev').disabled=block===1;el('next').disabled=block===meta.n;
+ el('eventline').innerHTML=Array.from({length:7},(_,i)=>'<span style="left:'+100*i/6+'%">'+i*20+'s</span>').join('')+a[11].map((r,i)=>'<button title="'+fmt(r[0]/1000)+' 秒 · '+r[2]+' 分" style="left:'+Math.max(2,Math.min(98,r[0]/1200))+'%;background:'+(r[2]?'#00715f':'#60798a')+'">'+(i+1)+'</button>').join('');
+ el('steps').innerHTML=table(['起推 / 秒','目标','邻棋','几何分','期望分','实际关联','展开 / 上限','节点','关联入门','结果'],a[11].map((r,i)=>['',['<button>'+fmt(r[0]/1000)+'</button>',faces(r[1]),r[4],fmt(r[6]),fmt(r[7]),r[2],r[10]?r[10]+' / '+r[9]:'—',r[12]||'—',faces(r[5]),r[3]]]));
+ for(const id of ['steps','eventline'])[...el(id).querySelectorAll('button')].forEach((b,i)=>b.onclick=()=>explain(i));
+ const special=t.scenes?.find(p=>p.codes[p.current||'v7']===a[0]&&p.focus);
+ const pos=a[11].findIndex(r=>special?r[0]===special.focus:r[16]&&r[11].length>1);
+ explain(pos<0?0:pos);
+ el('cmd').textContent='python -B '+(t.script||'mc70.py')+' --out "'+(t.command||'当前批次目录')+'" --case '+a[0];el('copy').textContent='复制复现命令';
+}
+function explain(i){
+ const a=cur[11][i];
+ if(!a){el('explain').textContent='本车没有进入推送阶段。';return}
+ [...el('steps').querySelectorAll('tbody tr')].forEach((r,k)=>r.classList.toggle('focus',k===i));
+ [...el('eventline').querySelectorAll('button')].forEach((r,k)=>r.classList.toggle('here',k===i));
+ const c=a[11];
+ let out='<b>第 '+(i+1)+' 推　'+fmt(a[0]/1000)+' 秒　·　'+a[3]+'　·　关联 '+a[2]+' 分</b>';
+ if(c.length){
+  out+='　<span class="depth">'+why[a[13]]+'</span>'+(a[16]?'　前瞻改变首选':'')+(a[14]?'　开局复选':'')+(a[15]?'　补充准备点':'');
+  out+='<div class="seq">'+c.map((id,j)=>{const [gain,reach,part]=a[20][j];return '<span class="chip '+(!j?'first':'')+'">'+(j?'预览':'执行')+' '+chip(id)+'　'+(j?pct(reach)+' × '+fmt(gain)+' ≈ ':'')+fmt(part)+' 分</span>'}).join(' → ')+'</div>';
+  out+='本推预计完成概率 '+pct(a[24])+'，至少一枚入门概率 '+pct(a[8])+'。序列期望贡献 '+fmt(a[18])+' 分，估时 '+fmt(a[17],1)+' 秒。后续贡献按抵达这一步的概率折算，每推结束后重新识别。';
+  out+='<div class="sub">'+(a[16]?'只看本推首选 '+chip(a[23])+'，前瞻后'+(a[23]===c[0]?'改变推线。':'换成 '+chip(c[0])+'。'):'')+'本推排序还考虑时间、误带与失分风险成本 '+fmt(a[21])+' 和机会成本 '+fmt(a[22])+'，这些数值不会作为裁判扣分。</div>';
+  const policy={points:'改选会牺牲眼前分数',time:'改选后单位时间收益下降',reach:'后续机会不足',moved:'下一目标可能已被这次推送撞走',risk:'入门概率下降或交会风险增加',detour:'准备路线绕行太远',reachable:'优先选可达推线',allow:'通过改选检查'};
+  if(policy[a[25]])out+='<div><b>'+(a[25]==='allow'?'接受前瞻':'保留单推')+'</b>　'+policy[a[25]]+'。另一条推线主棋为 '+chip(a[26])+'，当推期望 '+fmt(a[27])+' 分。额外复核 '+a[28]+' 个节点，已计入表中。</div>';
+ }else out+=known(a[6])?'　V6.2 几何评分，无概率预测。':'　采用净空规划或分堆，没有联合预测。';
+ el('explain').innerHTML=out;
+}
+el('prev').onclick=()=>{el('block').value--;inspect()};
+el('next').onclick=()=>{el('block').value++;inspect()};
+for(const id of ['arm','side','block'])el(id).onchange=inspect;
+el('copy').onclick=async()=>{try{await navigator.clipboard.writeText(el('cmd').textContent);el('copy').textContent='已复制'}catch(e){const r=document.createRange();r.selectNodeContents(el('cmd'));const s=getSelection();s.removeAllRanges();s.addRange(r);el('copy').textContent='请按 Ctrl+C'}};
+function incoming(){
+ const q=new URLSearchParams(location.hash.slice(1)),j=paths.findIndex(([i,v])=>String(trials[i].stats.meta.master)===q.get('trial')&&(!q.has('width')||String(v)===q.get('width')));
+ if(j<0)return;
+ activate(j);
+ const rec=schedules.find(r=>r[0]===q.get('game'));
+ if(!rec)return;
+ el('arm').value=rec[4];el('block').value=rec[1];el('side').value=rec[5];inspect();
+ const p=Number(q.get('push'));
+ if(Number.isInteger(p)&&p>0&&p<=rec[11].length)explain(p-1);
+ el('inspect').scrollIntoView();
+}
+activate(0);incoming();window.addEventListener('hashchange',incoming);
+</script></body></html>

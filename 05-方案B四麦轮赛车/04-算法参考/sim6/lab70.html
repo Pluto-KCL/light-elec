@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>固定观测试算 · 光电象棋 V7.0</title>
+<style>
+:root{--ink:#112e40;--muted:#476071;--teal:#006b60;--line:#d3e1e2;--bg:#f0f5f6}
+*{box-sizing:border-box}body{margin:0;font:14px/1.65 "Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--ink);background:var(--bg);font-variant-numeric:tabular-nums}
+main{max-width:1370px;margin:auto;padding:22px clamp(10px,2.6vw,40px)}
+a{color:var(--teal);text-decoration:none;font-weight:650}a:hover{text-decoration:underline}
+h1,h2,p{margin:0}h1{font-size:27px;letter-spacing:.04em}h2{font-size:17px}
+small,.note,footer{color:var(--muted);font-size:12px}
+.row,header,.controls,.legend,.bar,.chips{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header,.bar{justify-content:space-between}.tag{display:inline-block;border-radius:6px;padding:2px 7px;background:#d3eee9;color:var(--teal);font:bold 13px Consolas,monospace}
+header{margin:0 0 15px}.sheet,section{border:1px solid var(--line);border-radius:13px;padding:16px 18px;background:white;min-width:0}
+.controls{gap:14px 22px;background:#103049;color:white;border-radius:13px;padding:16px 20px}
+.controls label{display:grid;gap:4px;color:#b8d8e4;font-size:12px;min-width:0}
+select,button,input{font:inherit;cursor:pointer;accent-color:#16c7ad;max-width:100%}button,select{border-radius:7px;border:1px solid #aecbca;padding:7px 9px;background:white;color:var(--ink);font-size:14px}
+button:hover{background:#e4f2f0}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #efb141;outline-offset:2px}
+#clock{flex:1;min-width:200px}#seconds{width:100%;margin:6px 0}#now{color:#84efdc;font:700 23px Consolas}#clock .bar{font-size:13px;color:#cadde6}
+.grid{display:grid;grid-template-columns:minmax(0,1.38fr) minmax(310px,1fr);gap:14px;margin:14px 0}
+svg{width:100%;display:block;border:2px solid #214659;border-radius:8px;margin:12px 0;background:#fcfdfc}
+svg text{font-weight:bold;text-anchor:middle;dominant-baseline:central}
+.legend{gap:9px 16px;font-size:12px;color:var(--muted)}.legend span{display:flex;align-items:center;gap:5px}
+.dot{display:inline-block;border-radius:50%;height:12px;width:12px;border:2px solid #dc7800}.dot.alt{border:2px dashed #764abb}
+.legend b{width:20px;border-bottom:3px solid var(--teal)}.legend b.route{border-bottom:2px dashed #2865ac}
+#headline{font-size:20px;margin:14px 0 9px;line-height:1.4}#msg{border-left:3px solid var(--teal);padding:8px 10px;background:#edf7f5;color:#154e4a}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:14px 0}.stats div{border-bottom:1px solid var(--line);padding:3px}
+.stats b{display:block;color:var(--teal);font:700 24px/1.3 Consolas}.chips{gap:6px;margin:7px 0}.chips span{border-radius:6px;background:#edf1f6;padding:5px 10px;font-size:12px}.chips span:first-child{background:var(--teal);color:white}
+table{white-space:nowrap;border-collapse:collapse;width:100%;font-size:13px;text-align:right}th,td{padding:8px;border-bottom:1px solid #dce6ea}th{font-weight:500;color:var(--muted);background:#f1f6f7}th:first-child,td:first-child{text-align:left}
+tr.active{background:#e2f3ed;color:var(--teal);font-weight:650}td button{font-size:13px;padding:4px 10px}tr.active button{color:white;background:var(--teal);border-color:var(--teal)}
+.scroll{overflow:auto;margin:9px 0}.strip{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:3px;margin-top:12px}.strip button{padding:7px 0;font-size:13px;color:white;border:none;border-radius:4px}.strip button.here{box-shadow:0 0 0 2px white,0 0 0 4px #ee9c29;z-index:1}.scale{display:flex;justify-content:space-between;margin:4px 0 11px;font:12px Consolas;color:var(--muted)}
+code{white-space:normal;overflow-wrap:anywhere}footer{margin:13px 0}footer p{margin:4px 0}
+@media(max-width:915px){.grid{grid-template-columns:1fr}.controls{gap:10px}.sheet,section{padding:12px}.strip{gap:2px}.strip button{font-size:11px}}
+@media(max-width:600px){h1{font-size:21px}.controls{padding:12px}.controls label{flex:1}.controls select{font-size:12px;padding:6px 2px}#clock{flex-basis:100%}#mode{max-width:135px}main{padding-top:12px}.legend{gap:5px 10px}.sheet,section{padding:11px}#headline{font-size:18px}.row{gap:6px}}
+</style></head><body>
+<main><header><div class="row"><h1>固定观测试算</h1><b class="tag">V7.0</b></div><a href="打开V7.0总览.html">返回实验总览 ↗</a></header>
+<div class="controls">
+<label>固定棋局<select id="board"></select></label><label>观测质量<select id="quality"></select></label>
+<div id="clock"><div class="bar"><span>剩余时间　<output id="now"></output></span><span>每格 5 秒</span></div>
+<input type="range" min="5" max="120" step="5" value="75" id="seconds" aria-label="剩余时间"></div>
+<button id="reset">恢复示例</button></div>
+<div class="grid">
+<section><div class="bar"><h2 id="who"></h2><label class="note"><input id="score" type="checkbox"> 显示分值</label></div>
+<svg viewBox="-1500 -1000 3000 2000" id="pitch" role="img" aria-label="车、主目标、准备路径和当前推线"></svg>
+<div class="legend"><span><i class="dot"></i>本推目标</span><span><i class="dot alt"></i>后续预览</span><span><b class="route"></b>接近路线</span><span><b></b>推送方向</span></div>
+</section>
+<section><div class="bar"><h2>本次选择</h2><select id="mode" aria-label="当前策略"></select></div>
+<h2 id="headline"></h2><p id="msg"></p><div id="stats" class="stats"></div><div id="seq" class="chips"></div><p class="note" id="budget"></p>
+</section></div>
+<section><div class="bar"><h2>剩余时间如何改变搜索深度？</h2><span class="note">色块数字为实际展开层数，可点击切换时间</span></div>
+<div id="strip" class="strip"></div><div class="scale"><span>5 s</span><span>30 s</span><span>60 s</span><span>90 s</span><span>120 s</span></div>
+<div class="scroll"><table><thead><tr><th>切换策略</th><th>主目标</th><th>几何分</th><th>本推期望</th><th>预计入门</th><th>本推用时</th><th>展开 / 上限</th><th>节点</th><th>选中序列</th></tr></thead><tbody id="body"></tbody></table></div>
+<p class="note">数字为固定输入下的算法估计。选中序列只执行第一项，后续棋子可能被推走。画面展示本次建议，未推进物理仿真。这里单独比较联合推送选线，未包含独立净空路线、分堆或脱困。</p></section>
+<footer><p>四组示例来自合成观测，方便比较同一帧的不同选择。所有策略共享位置与对手观测。改变识别质量时统一调整每个棋子的置信度，过期示例把所有轨迹的观测年龄设为 190 毫秒。页面读取 Python 预先计算的 1,536 份结果，不计入胜负实验。</p>
+<p>在 04-算法参考 目录复现当前选择　<code id="command"></code></p></footer>
+</main>
+<script type="application/json" id="lab-data">__LAB_DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),D=JSON.parse($('lab-data').textContent);
+const tones=['#72848e','#69899e','#4379a7','#146c85','#007663'];
+const pct=x=>(100*x).toFixed(1)+'%',num=x=>x.toFixed(2);
+const reason={short:'可用时间、会车风险或置信度限制了前瞻。',break:'密堆开局，先看清棋堆散开的结果。',clock:'剩余不足 17 秒，优先把本推做完。',last_target:'只有一枚合适的主目标。',fixed:'固定层数对照仍受时间和可行候选限制。',medium:'候选优先级差距或剩余时间适合中等前瞻。',close_values:'候选收益接近且余时充足，最多预览四推。',uncertain:'观测置信度偏低或会车风险较高，缩短至一推。'};
+const gate={points:'保留单推。改选会牺牲过多眼前分数。',allow:'接受前瞻。当前推线的收益、风险和绕行均在允许范围内。',moved:'保留单推。下一枚棋可能已被这次推送撞走。',reach:'保留单推。抵达下一步的预计概率低于 58%。',risk:'保留单推。改选后入门把握下降或会车风险增加。',time:'保留单推。改选后单位时间的有效收益偏低。',detour:'保留单推。改选需要绕远超过 220 毫米。',reachable:'保留单推。排名靠前的路线暂不可达。'};
+let s,mode,all,time,level;
+function name(id){return s.chips[id][4]+(id+1)}
+function scene(p){
+ const col=t=>t==='red'?'#b33627':'#225a9a';
+ const pts=path=>path.map(([x,y])=>x+','+(-y)).join(' ');
+ const target=p?.anchor,later=p?.steps.slice(1).map(q=>q[0])||[];
+ let html='<defs><pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M0 100V0H100" fill="none" stroke="#d6e4e4" stroke-width="2"/></pattern><marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" orient="auto" refX="9" refY="5"><path d="M0 0L10 5L0 10Z" fill="#006b60"/></marker></defs>';
+ html+='<rect x="-1500" y="-1000" width="3000" height="2000" fill="url(#grid)"/>';
+ for(const i of [0,1]){
+ const z=i?1:-1,c=col(i?'white':'red');
+ html+='<rect x="'+(i?1100:-1500)+'" y="-300" width="400" height="600" fill="'+c+'" fill-opacity=".08" stroke="'+c+'" stroke-width="5"/><text x="'+1300*z+'" y="-380" font-size="53" fill="'+c+'">'+(i?'白':'红')+'方球门</text>'
+ }
+ if(p){
+ const a=p.path.at(-1);
+ html+='<polyline points="'+pts(p.path)+'" fill="none" stroke="#2865ac" stroke-width="12" stroke-dasharray="24 17"/>';
+ html+='<circle cx="'+a[0]+'" cy="'+(-a[1])+'" r="130" stroke="#006b60" fill="#006b60" fill-opacity=".04" stroke-width="6" stroke-dasharray="14 8"/>';
+ html+='<polyline points="'+pts([a,p.finish])+'" fill="none" stroke="#006b60" stroke-width="15" marker-end="url(#arrow)"/>'
+ }
+ s.chips.forEach(([x,y,team,v,n],i)=>{
+ html+='<g transform="translate('+x+' '+(-y)+')"><title>'+n+(i+1)+' · '+v+' 分</title><circle r="34" fill="#142736" stroke="#fff" stroke-width="2"/><text font-size="46" fill="'+(team==='red'?'#ff9482':'#fff')+'">'+($('score').checked?v:n)+'</text>';
+ if(i===target||later.includes(i))html+='<circle r="49" fill="none" stroke-width="9" '+(i===target?'stroke="#e07908"':'stroke="#764abb" stroke-dasharray="19 9"')+'/>';
+ html+='</g>'
+ });
+ for(const i of [0,1]){
+ const [x,y]=i?s.other:s.position,white=i?!s.side:s.side;
+ html+='<g transform="translate('+x+' '+(-y)+')"><rect x="-119" y="-94" width="238" height="188" rx="22" fill="'+col(white?'white':'red')+'"/><text font-size="57" fill="white">'+(i?'对手':'本车')+'</text></g>'
+ }
+ $('pitch').innerHTML=html
+}
+function draw(){
+ const idx=+$('board').value;
+ s=D.scenes[idx];mode=$('mode').value;level=$('quality').value;time=+$('seconds').value;
+ all=s.values[level];const samples=all[(time/5)-1],p=samples[mode];
+ $('who').textContent=(s.side?'白':'红')+'车　·　'+s.kind+'合成观测';
+ $('now').value=time+' s';scene(p);
+ $('headline').textContent=p?'先推 '+name(p.anchor)+'　·　展开 '+p.depth+' 层':'未找到可执行的联合推线';
+ $('msg').textContent=!p?(level==='old'?'所有观测已超过 180 毫秒，不再把旧坐标当作主目标。':'本帧没有通过时间和路径检查的推线。'):
+   (reason[p.reason]||'')+(gate[p.guard]||(p.changed?'前瞻改变了第一推的选择。':''))+
+   (p.alternative!=null?' 另一条线以 '+name(p.alternative)+' 为主目标，期望 '+num(p.alt_expected)+' 分。':'');
+ $('stats').innerHTML=p?[['本推期望 / 分',num(p.expected)],['至少一枚入门',pct(p.p_hit)],['展开节点',p.expanded],['选中步数 / 层数上限',p.steps.length+' / '+p.cap]].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join(''):'';
+ $('seq').innerHTML=p?p.steps.map(([k,r,g,c],i)=>'<span title="到达本步 '+pct(r)+' × 条件期望 '+num(g)+' 分">'+(i?'预览':'执行')+' '+name(k)+' · '+num(c)+'</span>').join(' → '):'';
+ $('budget').textContent=p?'各步按抵达概率折算，序列合计 '+num(p.sequence_score)+' 分，预计 '+num(p.sequence_s)+' 秒。':'当前没有选中目标。';
+ $('strip').innerHTML=all.map((row,j)=>{
+  const d=row[mode]?.depth||0,t=D.seconds[j];
+  return '<button style="background:'+tones[d]+'" class="'+(t===time?'here':'')+'" aria-label="'+t+' 秒，展开 '+d+' 层" title="'+t+' 秒 · '+(d?d+' 层':'无路线')+'">'+(d||'–')+'</button>'
+ }).join('');
+ [...$('strip').children].forEach((btn,i)=>btn.onclick=()=>{$('seconds').value=D.seconds[i];draw()});
+ $('body').innerHTML=Object.entries(D.modes).map(([k,label])=>{
+ const q=samples[k];
+ const cells=q?[name(q.anchor),num(q.projected),num(q.expected),pct(q.p_hit),num(q.duration_s)+' s',q.depth+' / '+q.cap,q.expanded,q.steps.map(v=>name(v[0])).join(' → ')]:Array(8).fill('—');
+ return '<tr class="'+(mode===k?'active':'')+'"><td><button data-key="'+k+'">'+label+'</button></td>'+cells.map(v=>'<td>'+v+'</td>').join('')+'</tr>'
+ }).join('');
+ $('body').querySelectorAll('button').forEach(btn=>btn.onclick=()=>{$('mode').value=btn.dataset.key;draw()});
+ $('command').textContent='python -B lab70.py --scene '+(idx+1)+' --level '+level+' --seconds '+time+' --mode '+mode;
+}
+D.scenes.forEach((q,i)=>$('board').append(new Option(q.title,i)));
+for(const [id,item] of Object.entries(D.levels))$('quality').append(new Option(item[0],id));
+for(const [id,item] of Object.entries(D.modes))$('mode').append(new Option(item,id));
+for(const id of ['board','mode','quality','score'])$(id).onchange=draw;
+$('seconds').oninput=draw;
+$('reset').onclick=()=>{$('seconds').value=75;$('board').value=0;$('quality').value='high';$('mode').value='guard';$('score').checked=false;draw()};
+$('reset').click();
+</script></body></html>

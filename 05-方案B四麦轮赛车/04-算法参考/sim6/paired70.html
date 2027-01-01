@@ -1,0 +1,223 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>同局双屏复盘 · 方案 B V7.0</title>
+<style>
+:root{--ink:#122f35;--teal:#006c59;--hint:#4c686d;--line:#d4e1dd;--bg:#eff4f1;--red:#b93424;--blue:#235c9a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1530px;margin:auto;padding:16px clamp(12px,2.3vw,40px)}
+.row,header,.controls,.buttons,.heading,.leg,.summary,.score{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.heading,.controls,.summary{justify-content:space-between}
+header{margin:3px 0 15px}
+h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:.02em}h2{font-size:16px}
+a{color:var(--teal);font-weight:650;text-decoration:none}a:hover{text-decoration:underline}
+small,.hint,footer{font-size:12px;color:var(--hint)}
+button,select,input{font:inherit;cursor:pointer}
+button,select{color:var(--ink);background:white;border-radius:8px;padding:7px 11px;border:1px solid #c4d5d0}
+button:hover{background:#ecf4f1;border-color:#81aaa1}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #d7963c;outline-offset:2px}
+.buttons{gap:6px}.tag{font:700 12px Consolas,monospace;border-radius:6px;background:#d5ebe3;color:#07644e;padding:4px 8px}
+section,.sheet{background:white;border:1px solid var(--line);border-radius:15px;padding:16px 18px;min-width:0}
+.sides{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin:13px 0}
+.board{position:relative;border:2px solid #203f44;border-radius:9px;overflow:hidden;margin:12px 0 10px}
+canvas{display:block;width:100%;aspect-ratio:3/2;background:#fbfcfa}
+.score{gap:7px;font-size:12px;color:var(--hint)}
+.score b{font:700 26px/1 Consolas,monospace;letter-spacing:-.04em;color:var(--teal)}
+.score b:last-child{color:var(--ink)}
+.pair{display:grid;grid-template-columns:54px auto;gap:7px;font-size:13px}
+.pair span{color:var(--hint)}
+.now{min-height:87px;margin:7px 0 0;display:grid;align-content:center;gap:3px}
+.badge{background:#e0f4ea;color:#09674e;padding:2px 7px;border-radius:5px;font-size:12px}
+.transport{padding:13px 17px 16px}
+#clock{font:700 26px/1.15 Consolas,monospace;white-space:nowrap;letter-spacing:-.035em}
+#play{background:#076d5b;color:white;border:0;min-width:85px}
+.timeline{margin-top:11px;display:grid;grid-template-columns:45px 1fr;align-items:center;gap:6px 12px}
+.lane{height:23px;position:relative;border-radius:5px;background:repeating-linear-gradient(to right,#eef3f1,#eef3f1 calc(8.33333% - 1px),#cedcd8 calc(8.33333% - 1px),#cedcd8 8.33333%)}
+.lane button{display:block;position:absolute;top:1px;min-width:4px;padding:0;border:none;border-radius:4px;height:21px;background:#b5c6c5;color:#173838;font:700 12px Consolas,monospace;white-space:nowrap;overflow:hidden}
+.lane button.good{background:#237963;color:white}
+.lane i{position:absolute;top:-1px;bottom:-1px;width:2px;background:#e89e22;pointer-events:none;z-index:3}
+#seek{display:block;width:100%;height:15px;accent-color:var(--teal);margin:0}
+.legend{position:relative;height:15px;font:11px Consolas,monospace;color:var(--hint)}
+.legend span{position:absolute;transform:translateX(-50%)}
+.leg{margin:7px 0 0;gap:14px;font-size:12px;color:var(--hint)}.leg span{display:flex;align-items:center;gap:5px}
+.leg i{display:inline-block;width:12px;height:12px;border:2px solid #018b6e;border-radius:100%}
+.leg i.orange{border-color:#dc8c28}.leg i.dashed{border-style:dashed}
+.summary{margin-top:12px;gap:6px;background:#e9f3ef;padding:9px 12px;border-radius:9px}
+.top{padding:10px 17px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+footer{padding:13px 4px}
+@media(max-width:980px){.sides{gap:9px}.score{gap:6px}section,.sheet{padding:12px}.now{height:auto;min-height:73px}.row{gap:7px}h1{font-size:20px}}
+@media(max-width:775px){.sides{grid-template-columns:1fr}h2{font-size:15px}button,select{padding:6px 8px;font-size:13px}.buttons{gap:4px}#play{min-width:70px}.top{padding:12px}.transport{padding:10px}.timeline{grid-template-columns:38px 1fr;gap:6px}#clock{font-size:22px}main{padding:12px 8px}}
+</style></head><body>
+<main>
+<header><div><div class="row"><h1>同局双屏复盘</h1><b class="tag">V7.0</b></div><p id="seed" class="hint"></p></div>
+<div class="row"><label>场景 <select id="scenario"></select></label><label>参照 <select id="old"><option value="joint">V6.2 · 多棋联合</option><option value="greedy">V7.0 · 只看一推</option><option value="deep">V7.0 · 固定四层</option></select></label></div></header>
+<div class="sheet top"><b id="context"></b><div class="leg"><span><i class="orange"></i>主目标</span><span><i class="dashed"></i>几何候选</span><span><i></i>已有效入门</span>
+<label><input id="predict" type="checkbox" checked>几何候选</label><label><input id="path" type="checkbox" checked>车身轨迹</label><label><input id="values" type="checkbox">显示分值</label></div></div>
+<div class="sides" id="sides"></div>
+<section class="transport">
+<div class="controls"><div class="buttons"><button id="play">▶ 播放</button><button id="home">开局</button><button id="prev">−1 秒</button><button id="next">+1 秒</button><button id="finish">终场</button><button id="change" hidden>前瞻改选</button><select id="rate" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select></div>
+<div class="row"><b id="clock">00:00.00</b><small>净时间 / 02:00</small></div></div>
+<div class="timeline"><span class="hint">参照</span><div id="lane0" class="lane"></div>
+<span class="hint">V7.0</span><div id="lane1" class="lane"></div>
+<span></span><input type="range" min="0" max="120000" step="10" value="0" id="seek" aria-label="两局共同时间">
+<span></span><div id="axis" class="legend"></div>
+</div>
+<div class="summary"><span id="explain"></span><span class="hint">点击任一推送条跳到起推。绿色数字为关联分，灰色代表没有新增关联入门。</span></div>
+</section>
+<footer><a href="打开V7.0总览.html">返回实验总览 ↗</a>　两局使用相同棋子布局、角色与扰动参数，对手均为原策略。双方决策改变后轨迹会分开。比分读取原裁判记录，推送关联分不累加为终场得分。双屏按同一比赛时钟取不晚于该时刻的最近一帧，绘图坐标取整至毫米。这里只播放常规赛，完整回放含加赛。P10、P50、P90 按同色动态版相对 V6.2 的净胜分变化排序。第四组展示首版前瞻改选，最后两组展示复验中的保留与改选。组号在各自实验内计数。展开一栏依次给出搜索达到的最深层和本次上限，箭头序列只执行第一推。</footer>
+</main>
+<script type="application/json" id="scenes">__MATCHES__</script><script>
+'use strict';
+const $=s=>document.getElementById(s), scenes=JSON.parse($('scenes').textContent);
+const phase={start:'出发',wait:'让行',scan:'选棋',travel:'接近',align:'对准',push:'推送',release:'退出',recover:'调整',end:'终场',halt:'停车'};
+let t=0,scene=0,playing=false,token=0,at=0,started=0,duo=[],s;
+const sign=n=>n>0?'+'+n:String(n), pad=v=>('0'+v).slice(-2);
+const stamp=t=>pad(Math.floor(t/60000))+':'+pad(Math.floor(t/1000)%60)+'.'+pad(Math.floor(t%1000/10));
+const colors=['#bd372b','#265f9c'];
+const query=new URLSearchParams(location.hash.slice(1));
+let requested=query.get('base');
+const variants={joint:'V6.2 · 多棋联合',greedy:'V7.0 · 只看一推',deep:'V7.0 · 固定四层',v7:'V7.0 · 首版动态深度',guard:'V7.0 · 受限改选'};
+const guards={allow:'接受前瞻',points:'保留单推，避免丢分',time:'保留单推，避免耗时',moved:'保留单推，后继棋可能移动',reach:'保留单推，后继把握小',risk:'保留单推，降低风险',detour:'保留单推，避免绕路',reachable:'保留可达路线'};
+if(Number.isInteger(+query.get('case'))&&+query.get('case')>0&&+query.get('case')<=scenes.length)scene=+query.get('case')-1;
+scenes.forEach((v,i)=>$('scenario').append(new Option(v.title,i)));$('scenario').value=scene;
+$('sides').innerHTML=[0,1].map(i=>'<section><div class="heading"><div><h2 id="name'+i+'"></h2><small id="result'+i+'"></small></div><div class="score">本车 <b id="score'+i+'"></b> : <b id="opp'+i+'"></b> 对手</div></div>'+
+ '<div class="board"><canvas id="view'+i+'" width="1500" height="1000" aria-label="常规赛俯视画面"></canvas></div>'+
+ '<div class="heading"><div class="row"><span class="badge" id="stage'+i+'"></span><span id="contact'+i+'" class="hint"></span></div><a target="_blank" rel="noopener" id="open'+i+'">完整回放 ↗</a></div>'+
+ '<div class="now"><div class="pair"><span>上次起推</span><b id="aim'+i+'"></b></div><div class="pair"><span>决策预览</span><b id="detail'+i+'"></b></div><div class="pair"><span>核验结果</span><b id="actual'+i+'"></b></div></div></section>').join('');
+$('axis').innerHTML=Array.from({length:7},(_,i)=>'<span style="left:'+i*100/6+'%">'+i*20+'s</span>').join('');
+function floor(g,width){
+ g.setTransform(.5,0,0,.5,0,0);
+ g.fillStyle='#fafcfb';g.fillRect(0,0,3000,2000);
+ g.lineWidth=1.5;g.strokeStyle='#d9e4e1';g.beginPath();
+ for(let j=100;j<3000;j+=100){g.moveTo(j,0);g.lineTo(j,2000);if(j<2000){g.moveTo(0,j);g.lineTo(3000,j)}}g.stroke();
+ g.fillStyle='#f9e5de';g.fillRect(0,700,400,600);g.fillStyle='#e1edf8';g.fillRect(2600,700,400,600);
+ g.textAlign='center';g.textBaseline='middle';g.font='600 54px "Microsoft YaHei UI",sans-serif';
+ for(let i=0;i<2;i++){
+   g.lineWidth=5;g.fillStyle=g.strokeStyle=colors[i];g.strokeRect(i*2600,700,400,600);
+   g.fillText(i?'白方球门':'红方球门',200+i*2600,633);
+   g.lineWidth=3;g.setLineDash([20,14]);g.strokeRect(i?2650:50,i?50:1650,300,300);g.setLineDash([]);
+ }
+ g.lineWidth=4;g.strokeStyle='#829da0';g.setLineDash([20,16]);g.strokeRect(1500-width/2,1000-width/2,width,width);
+ g.setLineDash([]);g.fillStyle='#456263';g.font='600 43px Consolas,monospace';g.fillText(width+' mm',1500,947-width/2);
+}
+function ring(g,x,y,r,c,line,pattern=[]){
+ g.beginPath();g.setLineDash(pattern);g.strokeStyle=c;g.lineWidth=line;
+ g.arc(x,y,r,0,2*Math.PI);g.stroke();g.setLineDash([]);
+}
+function car(g,b,i){
+ const [x,y,a]=b;
+ g.save();g.translate(x,-y);g.rotate(-a/1000);
+ const primary=i===s.side;
+ if(primary)ring(g,0,0,190,'#007a63',6,[22,12]);
+ g.fillStyle='#102f36';for(const u of [-80,80])for(const v of [-105,105])g.fillRect(u-33,v-16,66,32);
+ g.fillStyle=colors[i];g.fillRect(-110,-84,220,168);
+ g.fillStyle='#223a40';for(const e of [-1,1])g.fillRect(110,e*60-8,24,16);
+ g.fillStyle='#f1b854';g.fillRect(128,-88,10,176);
+ for(const v of [-88,88])g.fillRect(128,v-4,29,8);
+ g.fillStyle='#fff';g.beginPath();g.moveTo(70,0);g.lineTo(-35,-47);g.lineTo(-14,0);g.lineTo(-35,47);g.closePath();g.fill();g.restore();
+}
+function findFrame(arr,ms){
+ let l=0,h=arr.length;
+ while(l<h){let k=(l+h)>>1;if(arr[k][0]<=ms)l=k+1;else h=k}
+ return Math.max(0,l-1)
+}
+const floorCanvas=document.createElement('canvas');floorCanvas.width=1500;floorCanvas.height=1000;
+function draw(i){
+ const m=duo[i],j=findFrame(m.frames,t),f=m.frames[j],side=s.side;
+ const cur=m.actions.findLastIndex(a=>a.t<=t);
+ const a=m.actions[cur],now=a&&t<=a.end;
+ const who=f[3][side];
+ const g=$('view'+i).getContext('2d');
+ g.setTransform(1,0,0,1,0,0);g.drawImage(floorCanvas,0,0);
+ g.setTransform(.5,0,0,.5,750,500);
+ if($('path').checked){
+   for(const team of [0,1]){
+     g.strokeStyle=colors[team];g.lineWidth=11;g.globalAlpha=.42;g.beginPath();
+     for(let k=findFrame(m.frames,Math.max(0,t-2800));k<=j;k++){
+       const v=m.frames[k][3][team];g.lineTo(v[0],-v[1])
+     }g.stroke();g.globalAlpha=1;
+   }
+ }
+ g.font='bold 48px "Microsoft YaHei UI",sans-serif';g.textAlign='center';g.textBaseline='middle';
+ for(let k=0;k<32;k++){
+   const x=f[4][2*k],y=-f[4][2*k+1],r=m.order[k];
+   g.fillStyle='#13232b';g.beginPath();g.arc(x,y,34,0,2*Math.PI);g.fill();
+   const c=r[0]?'#ffffff':'#ff8072';ring(g,x,y,30,c,2.5);
+   g.fillStyle=c;g.fillText($('values').checked?r[2]:r[1],x,y+3);
+   if(f[5].includes(k))ring(g,x,y,39,'#008669',6);
+   if(now&&a.predicted?.includes(k)&&$('predict').checked)ring(g,x,y,48,'#007a5e',7,[17,9]);
+   if((now?a.target:who[4]).includes(k)&&t<120000)ring(g,x,y,42,'#ea990f',9);
+ }
+ for(const team of [0,1])car(g,f[3][team],team);
+ $('score'+i).textContent=f[1];$('opp'+i).textContent=f[2];
+ $('stage'+i).textContent=(side?'白车':'红车')+' · '+(phase[who[3]]||who[3]);
+ $('contact'+i).textContent='两车接触 '+m.hits.filter(x=>x<=t).length+' 次';
+ const name=ids=>ids.map(k=>m.order[k][1]+(k+1)).join('、');
+ $('aim'+i).textContent=a?'第 '+(cur+1)+' 推 · '+(a.t/1000).toFixed(2)+' s · '+name(a.target)+(a.predicted?' · 候选 '+a.predicted.length+' 枚':''):'尚未起推';
+ $('detail'+i).textContent=!a?'—':a.fc?'期望 '+a.fc.ev.toFixed(2)+' 分 · 展开 '+a.fc.d+'/'+a.fc.cap+' 层 · '+a.fc.seq.map(k=>name([k])).join(' → ')+(guards[a.fc.guard]?' · '+guards[a.fc.guard]:a.fc.changed?' · 改选':''):a.estimate!==null?'几何分 '+a.estimate.toFixed(2):'净空规划或分堆';
+ $('actual'+i).textContent=!a?'—':t<a.end?'推送中，等待核验':a.reason+' · 关联 '+a.gain+' 分 · 误带 '+a.wrong.length+' 枚';
+ $('open'+i).href=m.file+(a?'#side='+(side?'white':'red')+'&push='+(cur+1):'');
+ $('cursor'+i).style.left=t/1200+'%';
+}
+function paint(){
+ for(const i of [0,1])draw(i);
+ $('clock').textContent=stamp(t);$('seek').value=t;
+ const net=game=>{const f=game.frames[findFrame(game.frames,t)];return f[1]-f[2]};
+ $('explain').textContent='右侧相对左侧的当前净胜分差　'+sign(net(duo[1])-net(duo[0]))+' 分';
+}
+function stop(){playing=false;cancelAnimationFrame(token);$('play').textContent='▶ 播放'}
+function seek(ms){stop();t=Math.max(0,Math.min(120000,ms));paint()}
+function play(){
+ if(playing)return stop();
+ if(t>=120000)t=0;
+ started=performance.now();at=t;playing=true;$('play').textContent='Ⅱ 暂停';token=requestAnimationFrame(tick)
+}
+function tick(now){
+ if(!playing)return;
+ t=Math.min(120000,at+Math.floor((now-started)*Number($('rate').value)/10)*10);paint();
+ if(t>=120000)stop();else token=requestAnimationFrame(tick)
+}
+function select(reset){
+ stop();s=scenes[+$('scenario').value];
+ const primary=s.current||'v7';
+ if(reset){
+  const keys=Object.keys(s.games).filter(k=>k!==primary);
+  $('old').replaceChildren(...keys.map(k=>new Option(variants[k],k)));
+  $('old').value=keys.includes(requested)?requested:(s.base||'joint');requested=null
+ }
+ duo=[s.games[$('old').value],s.games[primary]];
+ $('seed').textContent=(s.current?'受限改选复验':'独立验证')+' · 第 '+s.block+' 组 · '+s.width+' mm 布棋 · 随机种子 '+s.seed;
+ $('context').textContent='两边都执'+(s.side?'白':'红')+'，对手都是 V6.1 原策略。绿色虚线环标记参测车。'+(s.focus?' 可跳到 '+(s.focus/1000).toFixed(2)+' 秒看决策。':'');
+ $('change').hidden=!s.focus;$('change').textContent=s.title;
+ $('name0').textContent=$('old').selectedOptions[0].textContent;
+ $('name1').textContent=variants[primary];
+ floor(floorCanvas.getContext('2d'),s.width);
+ duo.forEach((m,i)=>{
+  $('result'+i).textContent='终场 '+m.score.join(' ∶ ')+' · '+(m.overtime?'加赛':'')+(m.won?'胜':'负');
+  const lane=$('lane'+i);lane.replaceChildren();
+  m.actions.forEach((a,k)=>{
+    const b=document.createElement('button');b.className=a.gain?'good':'';
+    b.style.left=a.t/1200+'%';b.style.width=(a.end-a.t)/1200+'%';
+    b.textContent=(a.end-a.t)>1400?a.gain:'';
+    b.title='第 '+(k+1)+' 推 · '+stamp(a.t)+' · '+a.reason+' · '+a.gain+' 分';
+    b.setAttribute('aria-label',b.title);b.onclick=()=>seek(Math.min(120000,a.t+10));lane.append(b);
+  });
+  const cursor=document.createElement('i');cursor.id='cursor'+i;lane.append(cursor);
+ });
+ seek(reset?0:t);
+}
+$('change').onclick=()=>seek(s.focus+10);
+$('scenario').onchange=()=>select(true);$('old').onchange=()=>select(false);
+$('seek').oninput=e=>seek(+e.target.value);
+$('prev').onclick=()=>seek(t-1000);$('next').onclick=()=>seek(t+1000);
+$('home').onclick=()=>seek(0);$('finish').onclick=()=>seek(120000);
+$('play').onclick=play;$('rate').onchange=()=>{if(playing){started=performance.now();at=t}};
+for(const id of ['predict','path','values'])$(id).onchange=paint;
+document.addEventListener('keydown',e=>{
+ if(['INPUT','SELECT','BUTTON'].includes(e.target.tagName))return;
+ if(e.code==='Space'){e.preventDefault();play()}
+ if(e.code==='ArrowLeft'||e.code==='ArrowRight'){e.preventDefault();seek(t+(e.code==='ArrowLeft'?-1000:1000))}
+});
+select(true);
+if(Number.isFinite(+query.get('t'))&&query.has('t'))seek(+query.get('t')*1000);
+</script></body></html>
