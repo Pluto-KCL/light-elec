@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>光电象棋 · 比赛回放</title>
+<style>
+:root{--ink:#152e37;--muted:#586f76;--bg:#eef2f1;--rule:#dae3e2;--red:#c34132;--white:#28609c;--green:#007460}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit;cursor:pointer}button,select{background:#fff;border:1px solid var(--rule);border-radius:8px;padding:7px 12px;white-space:nowrap}button:hover,select:hover{border-color:#789b9a;background:#f0f7f6}button:focus-visible,select:focus-visible,input:focus-visible,.piece:focus-visible{outline:3px solid #e3b358;outline-offset:2px}
+button:disabled{opacity:.48;cursor:default}h1,h2,p{margin:0}h1{font-size:19px;font-weight:700;letter-spacing:.02em}h2{font-size:16px}small,.sub{font-size:12px;color:var(--muted)}.row{display:flex;gap:10px;align-items:center}.split{display:flex;align-items:center;justify-content:space-between;gap:8px}.num{font-family:Consolas,monospace;font-weight:bold}main{max-width:1410px;margin:auto;padding:16px clamp(12px,2.2vw,34px) 20px}
+header{margin-bottom:15px}.logo{background:#143c42;border-radius:12px;width:41px;height:41px;display:grid;place-items:center}.version{font:700 11px Consolas,monospace;background:#d3e5e1;color:#176154;padding:3px 7px;border-radius:5px}.light{background:transparent;border:0;padding:5px 8px}.toolbar{gap:6px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(308px,28%);gap:16px}.card{background:white;border:1px solid var(--rule);box-shadow:0 3px 7px #192b2d05;border-radius:16px;overflow:hidden;min-width:0}
+.board{padding:0 18px 13px}.score{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:clamp(12px,2.5vw,44px);padding:13px 0 12px;max-width:760px;margin:auto}
+.team{display:flex;align-items:center;justify-content:flex-end;gap:14px;color:var(--red)}.team:last-child{flex-direction:row-reverse;color:var(--white)}.team b{font-size:16px}.team small{display:block;font-size:12px}.team strong{font-size:38px;line-height:1.12}.clock{text-align:center;background:#13343b;color:white;border-radius:12px;padding:7px 24px}.clock b{display:block;line-height:1.04;font-size:27px;letter-spacing:.025em}.clock span{font-size:11px;color:#b5e5d9}
+.field{width:100%;margin:auto;max-width:max(670px,calc((100vh - 330px)*1.5));position:relative;line-height:0}.field svg{width:100%;height:auto;aspect-ratio:3/2;border:3px solid #2b474e;border-radius:9px;overflow:hidden;display:block;touch-action:manipulation}
+.zone{font-size:46px;font-weight:bold;text-anchor:middle;letter-spacing:3px}.piece{cursor:pointer}.piece text{font-size:48px;font-weight:800;pointer-events:none;text-anchor:middle}.piece:hover .edge,.piece:focus .edge{stroke:#008a6e;stroke-width:9}
+.timeline{position:relative;height:26px;margin:8px 3px 0}.track{position:absolute;left:6px;right:6px;top:12px;height:4px;border-radius:2px;background:#dbe6e6}.mark{position:absolute;top:-5px;width:3px;height:14px;border-radius:3px;pointer-events:none}
+#seek{position:relative;width:100%;margin:0;height:26px;appearance:none;background:transparent;vertical-align:top;z-index:2}
+#seek::-webkit-slider-thumb{appearance:none;width:16px;height:16px;border:3px solid white;border-radius:50%;background:var(--green);box-shadow:0 0 0 1px var(--green)}
+#seek::-moz-range-thumb{background:var(--green);border:2px solid white;border-radius:50%}
+.transport{flex-wrap:wrap;margin-bottom:10px}.transport .row{gap:5px}#play{background:var(--green);border-color:var(--green);color:white;font-weight:600;min-width:87px}#elapsed{font-size:13px;padding:0 6px}
+.switches{border-top:1px solid var(--rule);padding-top:10px;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:13px}label{display:flex;align-items:center;gap:4px;cursor:pointer}input[type=checkbox]{accent-color:var(--green);margin:0}aside{display:flex;flex-direction:column;gap:12px;min-width:0}
+.meta{padding:17px}.tags{margin:12px 0 8px}.dot{display:inline-block;width:9px;height:9px;background:currentColor;border-radius:50%;margin-right:6px}.red{color:var(--red)}.white{color:var(--white)}.mute{color:var(--muted)}
+.pill{background:#eef3f3;padding:3px 8px;color:#3e6066;font-size:12px;border-radius:6px}.data{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:4px;margin:8px 0}.data b{font:700 17px Consolas,monospace;display:block}.data small{font-size:11px}
+.info{background:#f1f6f4;border-radius:10px;margin-top:14px;padding:10px 12px;min-height:66px}.info p{margin-top:4px;font-size:12px;color:#415c60}
+hr{border:0;border-top:1px solid var(--rule);margin:13px 0}
+.events{flex:1;display:flex;flex-direction:column;padding:15px 10px 8px}.events h2{margin-left:6px}.events select{padding:4px 7px;font-size:12px}
+#list{height:0;min-height:168px;overflow-y:auto;flex:1;margin-top:8px;scrollbar-width:thin}
+.event{display:grid;width:100%;text-align:left;grid-template-columns:58px 31px 1fr;align-items:center;font-size:13px;gap:5px;padding:8px 7px;border:1px solid transparent;border-bottom-color:#eef1f1;white-space:normal}.event.active{background:#e5f3ee;border-color:#b3dcd0}.event .num{font-size:12px;color:#5b777d}.event i{font-size:11px;font-style:normal;font-weight:600}
+footer{padding:12px 4px;color:#517078;font-size:12px;flex-wrap:wrap}
+dialog{border:1px solid #bdd2d0;box-shadow:0 24px 70px #10273536;border-radius:18px;color:var(--ink);width:min(710px,94%);padding:18px 22px;max-height:88vh}dialog::backdrop{background:#0c25396b}dialog h2{font-size:19px}dialog h3{margin:17px 0 6px;font-size:15px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 7px;text-align:left;border-bottom:1px solid #e2ebeb}th{background:#ecf3f0}td:not(:first-child),th:not(:first-child){text-align:right}dialog .sub{margin-top:7px}.details{font-size:13px;color:#40585d}
+#outcome{display:none;position:absolute;bottom:12px;left:50%;transform:translateX(-50%);line-height:1.4;background:#142e39f2;color:white;padding:9px 18px;border-radius:9px;white-space:nowrap;pointer-events:none}
+@media(max-width:950px){.grid{grid-template-columns:1fr}.field{max-width:none}aside{display:grid;grid-template-columns:1fr 1fr}.board{padding:0 12px 12px}}
+@media(max-width:620px){main{padding:10px 8px}header.split{align-items:flex-start}.logo{display:none}h1{font-size:16px}.version{display:none}header .sub{font-size:10px}.toolbar button{padding:6px 8px;font-size:12px}aside{display:flex}.score{gap:8px}.team{gap:7px}.team b{font-size:13px}.team small{font-size:10px}.team strong{font-size:28px}.clock{padding:7px 10px}.clock b{font-size:22px}.board{padding:0 8px 10px}.transport button,.transport select{padding:5px 8px;font-size:13px}#play{min-width:67px}.switches{gap:10px;font-size:12px}#elapsed{font-size:12px}#list{min-height:290px}.meta{padding:13px}footer .keys{display:none}dialog{padding:14px}}
+.events{position:relative;min-height:218px}#list{position:absolute;inset:47px 10px 8px;height:auto;min-height:0;margin:0}
+@media(max-width:620px){.events{min-height:322px}.toolbar{gap:3px}.toolbar button{padding:5px}.transport{gap:5px}.switches{gap:7px}}
+@media(min-width:951px) and (max-height:830px){main{padding-top:8px}.field{max-width:max(560px,calc((100vh - 281px)*1.5))}header{margin-bottom:8px}.score{padding:7px 0}.meta{padding:11px 14px}.tags{margin:5px 0}.data{margin:4px 0}.info{margin-top:9px;padding:7px 10px}hr{margin:8px 0}footer{padding:6px 1px}.transport{margin-bottom:6px}.switches{padding-top:6px}}
+</style>
+<main>
+<header class="split">
+ <div class="row"><div class="logo"><svg width="32" height="32" viewBox="0 0 32 32"><path d="M4 12V5h7m10 0h7v7m0 8v7h-7m-10 0H4v-7" stroke="#a5d9c8" stroke-width="2" fill="none"/><circle cx="16" cy="16" r="7" fill="none" stroke="#fff" stroke-width="2"/><circle cx="16" cy="16" r="2.8" fill="#edb969"/></svg></div>
+ <div><div class="row"><h1>光电象棋 · 比赛回放</h1><span class="version">V6.0</span></div><div class="sub" id="summary"></div></div></div>
+ <div class="row toolbar"><button id="export">导出数据</button><button id="report">全场统计</button></div>
+</header>
+<div class="grid">
+<section class="board card">
+ <div class="score">
+ <div class="team"><div><b>甲队 · 红</b><small id="rc"></small></div><strong class="num" id="rs">0</strong></div>
+ <div class="clock"><b class="num" id="time">02:00</b><span id="round">常规赛剩余</span></div>
+ <div class="team"><div><b>乙队 · 白</b><small id="wc"></small></div><strong class="num" id="ws">0</strong></div>
+ </div>
+ <div class="field">
+ <svg id="pitch" viewBox="0 0 3000 2000" xmlns="http://www.w3.org/2000/svg" aria-label="3000 × 2000 毫米俯视场地，红方进左门，白方进右门">
+ <defs>
+  <pattern id="mm" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0H0V100" stroke="#9db4b5" stroke-opacity=".43" stroke-width="2" fill="none"/></pattern>
+  <pattern id="major" width="500" height="500" patternUnits="userSpaceOnUse"><path d="M500 0H0V500" stroke="#8fa8aa" stroke-opacity=".34" stroke-width="3" fill="none"/></pattern>
+  <g id="wheel"><rect x="-32.5" y="-16" width="65" height="32" rx="7" fill="#172c33"/><path d="M-24 11l11-22M-7 11L4-11M9 11l11-22" stroke="#82979a" stroke-width="5"/></g>
+  <g id="car"><use href="#wheel" x="-80" y="-105"/><use href="#wheel" x="80" y="-105"/><use href="#wheel" x="-80" y="105"/><use href="#wheel" x="80" y="105"/>
+   <rect x="-110" y="-85" width="220" height="170" rx="19" fill="currentColor" stroke="#17323b" stroke-width="7"/>
+   <path d="M-82-55V55M108-60H132M108 60H132" fill="none" stroke="#233943" stroke-width="14"/>
+   <path d="M156-88H133V88H156" fill="none" stroke="#152e37" stroke-width="11" stroke-linejoin="round"/>
+   <path d="M-38-46L36 0 -38 46 -20 0Z" fill="white"/><rect x="73" y="-43" width="15" height="86" rx="6" fill="#fcd575"/>
+  </g>
+ </defs>
+ <rect width="3000" height="2000" fill="#f9fbf8"/><rect width="400" height="2000" fill="#f8ece8"/><rect x="2600" width="400" height="2000" fill="#e7eff8"/>
+ <g id="mesh"><rect width="3000" height="2000" fill="url(#mm)"/><rect width="3000" height="2000" fill="url(#major)"/></g>
+ <path d="M400 0V2000M2600 0V2000" stroke="#90a4a5" stroke-width="4"/>
+ <path d="M1500 0V2000" stroke="#8ba4a6" stroke-width="3" stroke-dasharray="16 14"/>
+ <rect x="1200" y="700" width="600" height="600" stroke="#7b9396" stroke-dasharray="20 16" stroke-width="5" fill="#93adae" fill-opacity=".08"/>
+ <rect x="0" y="700" width="400" height="600" fill="#f5d3cb" stroke="#c15044" stroke-width="5"/>
+ <rect x="2600" y="700" width="400" height="600" fill="#cfe1f5" stroke="#3f6fa7" stroke-width="5"/>
+ <g class="zone"><text x="200" y="644" fill="#ad4538">红方球门</text><text x="2800" y="644" fill="#375c90">白方球门</text><text x="1500" y="662" fill="#607c81" font-size="39">中央布棋区</text></g>
+ <rect x="50" y="1650" width="300" height="300" fill="none" stroke="#be5147" stroke-width="6" stroke-dasharray="19 11"/>
+ <rect x="2650" y="50" width="300" height="300" fill="none" stroke="#33649c" stroke-width="6" stroke-dasharray="19 11"/>
+ <g id="paths"></g><g id="chips"></g><g id="bodies"></g>
+ </svg><div id="outcome"></div></div>
+ <div class="timeline"><div class="track" id="marks"></div><input id="seek" type="range" min="0" step="1" value="0" aria-label="逐帧定位"></div>
+ <div class="split transport">
+  <div class="row"><button id="play">▶ 播放</button><button id="prev" title="上一帧" aria-label="上一帧">◀</button><button id="next" title="下一帧" aria-label="下一帧">▶</button>
+  <select id="rate" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select></div>
+  <div class="row"><span id="elapsed" class="num"></span><button id="home">开局</button><button id="last">终场</button></div>
+ </div>
+ <div class="row switches"><label><input id="plan" type="checkbox" checked>规划虚线</label><label><input id="trail" type="checkbox" checked>近 3 秒轨迹</label><label><input id="odom" type="checkbox">估计位置</label><label><input id="grid" type="checkbox" checked>100 mm 网格</label><label><input id="points" type="checkbox">显示分值</label></div>
+</section>
+<aside>
+<section class="card meta"><div class="split"><h2>双车状态</h2><span class="pill" id="engine"></span></div><div id="telemetry"></div>
+<div class="info"><div class="split"><b id="detail"></b><button id="unselect" class="light" hidden>取消</button></div><p id="explain"></p></div>
+</section>
+<section class="card events"><div class="split"><h2>事件回看</h2><select id="filter" aria-label="筛选事件"><option value="goal">进出球门</option><option value="drive">规划与推送</option><option value="stop">避让与异常</option><option value="all">全部事件</option></select></div>
+<div id="list"></div></section>
+</aside>
+</div>
+<footer class="split"><span>二维离线仿真 · 选中棋子查看判分依据 · 过程比分仅供观察</span><span class="keys">空格 播放 / 暂停　← → 逐帧　Home / End 首尾</span></footer>
+</main>
+<dialog id="modal"><div class="split"><h2>全场统计</h2><button id="close">关闭</button></div><div id="stats"></div></dialog>
+<script type="application/json" id="payload">__ARENA_JSON__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), data=JSON.parse($('payload').textContent), F=data.frames, E=data.events, C=data.cfg, R=data.roster;
+const rotate=document.createElement('label');
+rotate.innerHTML='<input id="rotate" type="checkbox">棋子转角';
+document.querySelector('.switches').append(rotate);
+const names=['红方','白方'], colors=['#c94333','#285e9c'], cls=['red','white'], phase={start:'出发',travel:'前往准备点',push:'推送',align:'调整朝向',scan:'重新选棋',wait:'让行',release:'退出球门',recover:'调整位置',idle:'静止对照',end:'停表',halt:'保护停车'}, mode={sweep:'开堆',spread:'分堆',clearance_astar:'V5 · A*',sipp:'V5 · SIPP'}, policy={auto:'V5 + 开堆',idle:'静止',sweep:'仅开堆',v5:'仅 V5'};
+const reason={regular:'常规赛',gold:'金球',mass:'检录质量',pending:'同质量，需继续加赛',review:'需要裁判复核',extra:'平局，继续加赛'};
+const result=data.winner===null ? reason[data.reason] : names[data.winner]+'胜 · '+reason[data.reason];
+const end=F.length-1, fmt=t=>String(Math.floor(t/60000)).padStart(2,'0')+':'+(Math.floor(t/1000)%60+'').padStart(2,'0');
+const label=i=>R[i][1]+' #'+String(i+1).padStart(2,'0'), pos=p=>(1500+p[0])+','+(1000-p[1]);
+const stamps=F.map(f=>f.t+(f.round?120000+(f.round-1)*60000:0)), ticks=stamps.map((v,i)=>v+i*.0001);
+let idx=0, selected=-1, active=false, at=0, started=0, anchor=0, raf, shown=[], lastEvent=-1;
+$('summary').textContent=(C.scene==='drill'?'稀疏测试局':'双车对抗')+' · 种子 '+C.seed+' · 32 枚棋子';
+$('engine').textContent=data.drive==='motion.c'?'F407 控制内核':'简化底盘';
+$('seek').max=end;
+$('telemetry').innerHTML=names.map((n,i)=> (i?'<hr>':'')+'<div class="tags split"><b class="'+cls[i]+'"><span class="dot"></span>'+n+'车</b><span id="phase'+i+'" class="pill"></span></div><div class="data"><div><small>车速 mm/s</small><b id="speed'+i+'"></b></div><div><small>偏差 mm</small><b id="err'+i+'"></b></div><div><small>图龄 ms</small><b id="age'+i+'"></b></div></div><div id="task'+i+'" class="sub"></div>').join('');
+$('chips').innerHTML=R.map(([team,n,v],i)=>'<g class="piece" tabindex="0" role="button" aria-label="'+names[team]+label(i)+'"><title>'+names[team]+label(i)+' · '+v+'分</title><circle class="edge" r="36" fill="#192a33" stroke="#192a33" stroke-width="3"/><circle r="28.5" fill="none" stroke="'+(team?'#f7f6eb':'#fa705a')+'" stroke-width="2.6"/><text y="16" fill="'+(team?'#fff':'#ff7864')+'">'+n+'</text></g>').join('');
+const chip=[...$('chips').children];
+chip.forEach((el,i)=>{el.onclick=()=>{selected=i;draw(idx)};el.onkeydown=e=>{if(e.key==='Enter')el.onclick()}});
+$('unselect').onclick=()=>{selected=-1;draw(idx)};
+$('marks').innerHTML=E.filter(e=>['goal','out','start'].includes(e.kind)).map(e=>'<i class="mark" style="left:'+100*e.frame/end+'%;background:'+(colors[e.team]||'#264750')+'"></i>').join('');
+function detail(f){
+ $('unselect').hidden=selected<0;
+ if(selected<0){
+  $('detail').textContent=f.end?(idx===end?result:'本轮结束'):'本帧判分';
+  $('explain').textContent='己方棋子整体入己方球门才计分。绿色圈标出有效棋子，点击可查位置。';
+  return;
+ }
+ const i=selected,[team,n,v]=R[i],[x,y]=f.pieces[i], u=team?x:-x;
+ const gap=Math.min(u-1133.5,1466.5-u,266.5-Math.abs(y));
+ let note=f.valid.includes(i)?'有效 +'+v+' 分':(u< -1100?'在对方门区一侧':u<=1066.5||Math.abs(y)>=333.5?'未进入己方球门':'压线或部分越界');
+ $('detail').textContent=names[team]+label(i)+' · '+note;
+ $('explain').textContent='坐标 ('+Math.round(x)+', '+Math.round(y)+') mm · 转角 '+Math.round(f.angle[i]*180/Math.PI)+'° · 入区净余量 '+gap.toFixed(1)+' mm（正值在内）';
+}
+function draw(j){
+ idx=Math.max(0,Math.min(end,j)); const f=F[idx];
+ $('seek').value=idx;$('prev').disabled=!idx;$('next').disabled=idx===end;
+ $('marks').style.background='linear-gradient(to right,#007460 '+100*idx/end+'%,#dbe6e6 '+100*idx/end+'%)';
+ $('elapsed').textContent=fmt(f.t)+'.'+String(f.t%1000).padStart(3,'0').slice(0,2);
+ $('time').textContent=fmt(Math.ceil(((f.round?60000:120000)-f.t)/1000)*1000);
+ $('round').textContent=f.end?'本轮结束':f.round?'加赛 '+f.round+' 剩余':'常规赛剩余';
+ $('outcome').style.display=idx===end?'block':'none';$('outcome').textContent=result;
+ $('mesh').style.display=$('grid').checked?'':'none';
+ let paths='',cars='';
+ f.cars.forEach((b,i)=>{
+  const team=i?'w':'r', p=b.p, color=colors[i], q=b.est;
+  $(team+'s').textContent=f.score[i];$(team+'c').textContent=f.valid.filter(k=>R[k][0]===i).length+' 枚有效';
+  $('phase'+i).textContent=phase[b.phase]||b.phase;
+  $('speed'+i).textContent=Math.round(b.speed);$('age'+i).textContent=b.age??'—';
+  $('err'+i).textContent=Math.hypot(q[0]-p[0],q[1]-p[1]).toFixed(1);
+  $('task'+i).textContent=(mode[b.mode]||policy[i?C.white:C.red])+' · '+(b.touch.length?'接触 '+b.touch.map(label).join(' / '):b.ids.length&&!f.end?'目标 '+b.ids.map(label).join(' / '):'未接触棋子');
+  if($('trail').checked){
+    const route=[];for(let k=idx;k>=0&&F[k].round===f.round&&f.t-F[k].t<=3000;k--){
+      if(k<idx&&F[k].t===F[k+1].t)break;route.push(pos(F[k].cars[i].p));
+    }
+    paths+='<polyline points="'+route.join(' ')+'" stroke="'+color+'" stroke-width="12" opacity=".49" fill="none" stroke-linecap="round"/>';
+  }
+  if($('plan').checked&&b.route.length&&!f.end){
+    paths+='<polyline points="'+[p,...b.route].map(pos).join(' ')+'" stroke="'+color+'" stroke-width="8" fill="none" stroke-dasharray="22 16"/>';
+    for(const xy of b.route)paths+='<circle transform="translate('+pos(xy)+')" r="14" fill="white" stroke="'+color+'" stroke-width="7"/>';
+  }
+  cars+='<use href="#car" color="'+color+'" transform="translate('+pos(p)+') rotate('+(-p[2]*180/Math.PI)+')"/>';
+  if($('odom').checked)cars+='<g transform="translate('+pos(q)+') rotate('+(-q[2]*180/Math.PI)+')"><rect x="-114" y="-124" width="246" height="248" fill="none" stroke="#c49018" stroke-width="7" stroke-dasharray="14 9"/><path d="M-20 0H142M0-22V22" stroke="#ffcb44" stroke-width="6"/></g>';
+ });
+ $('paths').innerHTML=paths;$('bodies').innerHTML=cars;
+ chip.forEach((el,i)=>{
+   el.setAttribute('transform','translate('+pos(f.pieces[i])+') rotate('+($('rotate').checked?-f.angle[i]*180/Math.PI:0)+')');
+   const selectedNow=i===selected, isValid=f.valid.includes(i),target=f.cars.some(b=>b.ids.includes(i))&&!f.end;
+   el.children[1].setAttribute('stroke', selectedNow?'#ffac00':isValid?'#00a17a':target?'#ec9d2a':'#172b35');
+   el.children[1].setAttribute('stroke-width', selectedNow?14:isValid||target?8:2);
+   el.children[3].textContent=$('points').checked?R[i][2]:R[i][1];
+ });
+ detail(f);
+ const current=shown.findLastIndex(e=>e.frame<=idx);
+ if(lastEvent!==current){
+    const rows=$('list').children;
+    if(rows[lastEvent])rows[lastEvent].classList.remove('active');
+    if(rows[current]){rows[current].classList.add('active');$('list').scrollTop=Math.max(0,rows[current].offsetTop-rows[0].offsetTop-48)}
+    lastEvent=current;
+ }
+}
+function events(){
+ const kinds={goal:['goal','out','penalty'],drive:['plan','push','release','replan'],stop:['wait','recover','reset','halt','contact','review']};
+ shown=E.filter(e=>$('filter').value==='all'||['start','end'].includes(e.kind)||kinds[$('filter').value].includes(e.kind));
+ $('list').replaceChildren();lastEvent=-1;
+ for(const e of shown){
+  const el=document.createElement('button');el.className='event';
+  el.innerHTML='<span class="num">'+(e.round?'加'+e.round+' ':'')+fmt(e.t)+'</span><i class="'+(cls[e.team]||'mute')+'">'+(names[e.team]||'裁判')+'</i><span>'+e.note+(e.ids.length?' #'+(e.ids[0]+1):'')+'</span>';
+  el.onclick=()=>{selected=e.ids[0]??-1;seek(e.frame)};$('list').append(el)
+ }
+ draw(idx)
+}
+function pause(){active=false;cancelAnimationFrame(raf);$('play').textContent='▶ 播放'}
+function seek(i){pause();draw(i)}
+function tick(now){
+ if(!active)return;
+ at=anchor+(now-started)*Number($('rate').value);
+ let i=idx;while(i<end&&ticks[i+1]<=at)i++;
+ if(i!==idx)draw(i);
+ if(i===end)pause();else raf=requestAnimationFrame(tick);
+}
+function play(){if(active)return pause();if(idx===end)draw(0);active=true;anchor=ticks[idx];started=performance.now();$('play').textContent='Ⅱ 暂停';raf=requestAnimationFrame(tick)}
+$('play').onclick=play;$('seek').oninput=e=>seek(+e.target.value);
+$('prev').onclick=()=>seek(idx-1);$('next').onclick=()=>seek(idx+1);$('home').onclick=()=>seek(0);$('last').onclick=()=>seek(end);
+$('filter').onchange=events;
+$('rate').onchange=()=>{if(active){anchor=ticks[idx];started=performance.now()}};
+for(const id of ['points','plan','trail','grid','odom','rotate'])$(id).onchange=()=>draw(idx);
+document.addEventListener('keydown',e=>{
+ if($('modal').open||['INPUT','SELECT'].includes(e.target.tagName))return;
+ if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();play()}
+ if(['Home','End','ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();seek(e.key==='Home'?0:e.key==='End'?end:idx+(e.key==='ArrowRight'?1:-1))}
+});
+$('export').onclick=()=>{
+ const a=document.createElement('a'),url=URL.createObjectURL(new Blob([$('payload').textContent],{type:'application/json'}));
+ a.href=url;a.download='arena-'+C.seed+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)
+};
+$('report').onclick=()=>{
+ pause();
+ let html='<p class="details">'+result+' · '+(C.scene==='drill'?'稀疏测试局，非正式布棋':'随机中央布棋')+' · 种子 '+C.seed+'</p>';
+ for(const r of data.rounds){
+   const s=r.stats;
+   html+='<h3>'+(r.round?'金球加赛 '+r.round:'常规赛')+'　'+r.score.join(' ∶ ')+'</h3><table><thead><tr><th>项目</th><th>甲队 · 红</th><th>乙队 · 白</th></tr></thead><tbody>';
+   const cell=(title,v)=>'<tr><td>'+title+'</td><td>'+v[0]+'</td><td>'+v[1]+'</td></tr>';
+   html+=cell('策略',[policy[C.red],policy[C.white]])+cell('入区分值',r.raw)+cell('裁判扣分',r.round?[0,0]:C.deductions)+cell('车重 g',C.masses)+cell('行驶距离 m',s.distance_mm.map(x=>(x/1000).toFixed(2)))+cell('最大位置估计误差 mm',s.max_error_mm)+cell('碰墙次数',s.wall_hits);
+   for (const [key,name] of Object.entries({v5_calls:'V5 请求次数',v5:'V5 选中路线',sipp:'其中使用 SIPP',sweep:'开堆推送计划',spread:'侧向分堆计划',waits:'主动让行',recover:'位置调整',missed:'漏测棋子次数'}))html+=cell(name,s.controllers.map(v=>v[key]));
+   html+=cell('指令丢包',s.lost)+'</tbody></table><p class="sub">净时间 '+(r.ms/1000)+' s · 停表滑行 '+r.settle_ms+' ms · 两车接触 '+s.contacts+' 次 · 互卡复位 '+s.resets+' 次</p>'
+ }
+ $('stats').innerHTML=html+'<h3>本局条件</h3><p class="details">Pymunk '+data.engine+' · '+data.drive+' · 棋子 '+C.piece_g+' g · 摩擦系数 '+C.friction+' · 纵横位移比例 '+C.forward+' / '+C.lateral+' · 观测延迟 '+C.latency_ms+' ms · 检测噪声 '+C.noise_mm+' mm · 漏测 '+(C.dropout*100).toFixed(1)+'% · V5 搜索 '+C.depth+' 步。</p><p class="sub">位置来自模拟全场观测。开堆策略允许接触多枚棋子，统计中的计划次数不代表成功次数。成绩只用于仿真对比。</p>';
+ $('modal').showModal()
+};
+$('close').onclick=()=>$('modal').close();events();
+</script>
+</html>
