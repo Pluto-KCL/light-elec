@@ -1,6 +1,8 @@
-"""V2 offline planning. World mm (red goal -X), yaw rad CCW. No actuator/serial writes."""
-from math import hypot,cos,sin,atan2,dist,ceil,pi,remainder,isfinite
-from heapq import heappush,heappop
+"""V4 advisory planning. World mm (red goal -X), yaw rad CCW. No actuator/serial writes."""
+from math import hypot,cos,sin,atan2,dist,pi,remainder,isfinite
+from heapq import heappush, heappop
+
+from push_model import contact_margin
 
 def world(pose,local):
     x,y,yaw=pose;u,v=local
@@ -25,71 +27,179 @@ def distance_to_segment(p,a,b):
     t=max(0,min(1,((p[0]-a[0])*x+(p[1]-a[1])*y)/max(1e-9,x*x+y*y)))
     return dist(p,(a[0]+x*t,a[1]+y*t))
 def legal(p,r):return abs(p[0])+r<1500 and abs(p[1])+r<1000
-def astar(start,goal,blocks,step=50,radius=205):
-    """Conservative free-drive approximation. blocks are (x,y,r) inflated by robot radius here."""
-    if step<=0 or radius<=0:raise ValueError('step/radius')
-    def clear(a,b):
-        return legal(a,radius) and legal(b,radius) and all(distance_to_segment((x,y),a,b)>radius+r for x,y,r in blocks)
-    if not clear(start,start) or not clear(goal,goal):return None
-    if clear(start,goal):return [start,goal]
-    q=[(dist(start,goal),0,start)];cost={start:0};prev={start:None}
-    while q:
-        _,g,p=heappop(q)
-        if g>cost[p]:continue
-        if dist(p,goal)<=step*1.5 and clear(p,goal):
-            path=[goal]
-            while p is not None:path.append(p);p=prev[p]
-            return path[::-1]
-        for dx,dy in ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)):
-            b=(p[0]+dx*step,p[1]+dy*step);v=g+step*hypot(dx,dy)
-            if v>=cost.get(b,1e20) or not clear(p,b):continue
-            prev[b]=p;cost[b]=v;heappush(q,(v+dist(b,goal),v,b))
-    return None
 
-def candidates(team,pos,tokens,seconds,golden=False,opponents=(),allow_pair=False):
-    """tokens: team, xy tuple, points or None, confidence proxy. Opponents: (x,y,r).
-    Pair mode targets two adjacent, already aligned tokens. Not a contact dynamics model."""
-    if team not in ('red','white'):raise ValueError('team')
-    if not isfinite(seconds) or seconds<=0:return []
-    options=[]
-    own=[i for i,t in enumerate(tokens) if t['team']==team and not in_goal(team,t['xy'])]
-    groups=[(i,) for i in own]
+
+class _Roadmap:
+    """Collision cache scoped to one observation, never reused across sensor frames."""
+
+    def __init__(self, blocks, step=50, radius=205, *, cache=True):
+        if not isfinite(step) or not isfinite(radius) or step <= 0 or radius <= 0:
+            raise ValueError('step/radius')
+        self.step, self.radius = step, radius
+        self.blocks = tuple((x, y, r) for x, y, r in blocks)
+        if any(not all(map(isfinite, b)) or b[2] < 0 for b in self.blocks):
+            raise ValueError('invalid obstacle')
+        self.cache = cache
+        self.local = {}
+        self.edges = {}
+        self.component = None
+
+    def clear(self, a, b):
+        if not legal(a, self.radius) or not legal(b, self.radius):
+            return False
+        checks = self.blocks
+        if self.cache:
+            if (a, b) in self.edges:
+                return self.edges[a, b]
+            # A short edge cannot leave this expanded box. Long direct
+            # connections always check every obstacle, even far from a.
+            if dist(a, b) <= self.step * 1.5:
+                if a not in self.local:
+                    span = self.radius + self.step * 1.5
+                    self.local[a] = [(x, y, r) for x, y, r in self.blocks
+                                     if abs(a[0]-x) <= span+r and abs(a[1]-y) <= span+r]
+                checks = self.local[a]
+        ok = all(distance_to_segment((x, y), a, b) > self.radius+r for x, y, r in checks)
+        if self.cache:
+            self.edges[a, b] = ok
+        return ok
+
+    def path(self, start, goal):
+        start, goal = tuple(start), tuple(goal)
+        if not self.clear(start, start) or not self.clear(goal, goal):
+            return None
+        if self.clear(start, goal):
+            return [start, goal]
+        # Only a fully exhausted search proves which grid vertices can
+        # be reached. A different goal can still use a direct segment (above)
+        # or a final connector of length <= 1.5 steps.
+        if self.component and self.component[0] == start:
+            if not any(dist(p, goal) <= self.step*1.5 and self.clear(p, goal)
+                       for p in self.component[1]):
+                return None
+        q = [(dist(start, goal), 0, start)]
+        cost, prev = {start: 0}, {start: None}
+        step = self.step
+        while q:
+            _, g, p = heappop(q)
+            if g > cost[p]:
+                continue
+            if dist(p, goal) <= step * 1.5 and self.clear(p, goal):
+                path = [goal]
+                while p is not None:
+                    path.append(p)
+                    p = prev[p]
+                return path[::-1]
+            for dx, dy in ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)):
+                b = p[0]+dx*step, p[1]+dy*step
+                v = g+step*hypot(dx, dy)
+                if v >= cost.get(b, 1e20) or not self.clear(p, b):
+                    continue
+                prev[b], cost[b] = p, v
+                heappush(q, (v+dist(b, goal), v, b))
+        if self.cache:
+            self.component = start, tuple(cost)
+        return None
+
+
+def astar(start, goal, blocks, step=50, radius=205):
+    """Plan between two world points. Each obstacle is (x, y, radius), in mm."""
+    return _Roadmap(blocks, step, radius).path(start, goal)
+
+
+def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pair=False, *, baseline=False):
+    """Rank straight pushes by an optimistic score/time bound, before A*."""
+    if team not in ('red', 'white'):
+        raise ValueError('team')
+    if not isfinite(seconds) or seconds <= 0:
+        return []
+    if (len(pos) != 2 or not all(map(isfinite, pos)) or
+            any(len(t['xy']) != 2 or not all(map(isfinite, t['xy'])) for t in tokens)):
+        raise ValueError('invalid coordinates')
+    opponents = tuple(opponents)
+    if any(len(b) != 3 or not all(map(isfinite, b)) or b[2] < 0 for b in opponents):
+        raise ValueError('invalid obstacle')
+    options = []
+    own = [i for i,t in enumerate(tokens) if t['team'] == team and not in_goal(team, t['xy'])]
+    groups = [(i,) for i in own]
     if allow_pair and not golden:
-        groups += [(i,j) for i in own for j in own if i<j and 67<=dist(tokens[i]['xy'],tokens[j]['xy'])<=92]
+        groups += [(i,j) for i in own for j in own if i < j and 67 <= dist(tokens[i]['xy'], tokens[j]['xy']) <= 92]
     for group in groups:
-        items=[tokens[i] for i in group]
-        p=tuple(sum(t['xy'][ax] for t in items)/len(items) for ax in (0,1))
-        probs=[t.get('probability',0) for t in items]
-        if not all(0<pr<=1 for pr in probs):continue
-        score=sum((t['points'] or 1) for t in items)
-        for y in (0,100,-100,200,-200):
-            g=(-1280 if team=='red' else 1280,y)
-            if dist(p,g)<1:continue
-            r=route(p,g);a=r['yaw'];unit=(cos(a),sin(a))
-            offsets=[(t['xy'][0]-p[0],t['xy'][1]-p[1]) for t in items]
-            if any(abs(u*unit[0]+v*unit[1])>6 for u,v in offsets):continue
-            if not all(in_goal(team,(g[0]+u,g[1]+v),25) for u,v in offsets):continue
-            if not all(legal(r[k],205) for k in ('stage','contact','finish','exit')):continue
-            if any(distance_to_segment((x,y0),r['stage'],g)<=205+rad for x,y0,rad in opponents):continue
-            # Swept half-width 125 + token radius + margin. Reject any unintentional contacts.
-            if any(distance_to_segment(t['xy'],r['stage'],g)<168 for i,t in enumerate(tokens) if i not in group):continue
-            walk=dist(pos,r['stage'])
-            time=walk/300+r['distance']/160+2.0  # alignment/release allowance, add turn in choose
-            if time>seconds:continue
-            merit=(1 if golden else score)*min(probs)*(.75 if len(items)==2 else 1)
-            options.append(dict(r,indices=group,eta=time,value=merit/time,merit=merit))
-    return sorted(options,key=lambda r:-r['value'])
-def choose(team,pos,tokens,seconds,opponents=(),golden=False,allow_pair=False,yaw=None):
-    blocks=list(opponents)+[(*t['xy'],34) for t in tokens]
-    plans=candidates(team,pos,tokens,seconds,golden,opponents,allow_pair)
-    feasible=[]
-    for opt in plans[:5]:
-        path=astar(pos,opt['stage'],blocks)
-        if not path:continue
-        eta=opt['eta']+(sum(dist(a,b) for a,b in zip(path,path[1:]))-dist(pos,opt['stage']))/300
-        eta+=abs(remainder(opt['yaw']-yaw,2*pi))/.9 if yaw is not None else pi/.9
-        if eta<=seconds:feasible.append(dict(opt,path=path,eta=eta,value=opt['merit']/eta))
-    return max(feasible,key=lambda r:r['value'],default=None)
+        items = [tokens[i] for i in group]
+        p = tuple(sum(t['xy'][ax] for t in items)/len(items) for ax in (0, 1))
+        probs = [t.get('probability', 0) for t in items]
+        if not all(0 < pr <= 1 for pr in probs):
+            continue
+        if any(t.get('points') not in (None, 1, 2, 3, 5, 10) for t in items):
+            continue
+        score = sum((t.get('points') or 1) for t in items)
+        offsets = [(t['xy'][0]-p[0], t['xy'][1]-p[1]) for t in items]
+        for y in (0, 100, -100, 200, -200):
+            goal = (-1280 if team == 'red' else 1280, y)
+            if dist(p, goal) < 1:
+                continue
+            r = route(p, goal)
+            c, s = cos(r['yaw']), sin(r['yaw'])
+            if any(abs(u*c+v*s) > 6 for u,v in offsets):
+                continue
+            if not all(in_goal(team, (goal[0]+u, goal[1]+v), 25) for u,v in offsets):
+                continue
+            if not all(legal(r[k], 205) for k in ('stage', 'contact', 'finish', 'exit')):
+                continue
+            if any(distance_to_segment((x, y0), r['stage'], goal) <= 205+rad for x,y0,rad in opponents):
+                continue
+            if any(distance_to_segment(t['xy'], r['stage'], goal) < 168
+                   for i,t in enumerate(tokens) if i not in group):
+                continue
+            eta = dist(pos, r['stage'])/300 + r['distance']/160 + 2.0
+            if eta > seconds:
+                continue
+            if baseline:
+                factor = .75 if len(items) == 2 else 1.
+            else:
+                # Project each disc onto the same flat face at the end of the push.
+                lateral = [-u*s+v*c for u, v in offsets]
+                if not all(in_goal(team, (goal[0]-s*b, goal[1]+c*b), 25) for b in lateral):
+                    continue
+                margin, factor = contact_margin(lateral, [u*c+v*s for u,v in offsets])
+                if factor <= 0:
+                    continue
+                r.update(edge_mm=margin, contact_factor=factor)
+            merit = (1 if golden else score)*min(probs)*factor
+            options.append(dict(r, indices=group, eta=eta, value=merit/eta, merit=merit))
+    return sorted(options, key=lambda r: -r['value'])
+
+
+def choose(team, pos, tokens, seconds, opponents=(), golden=False, allow_pair=False, yaw=None,
+           *, baseline=False):
+    """V3.1 baseline is available for offline comparison on exactly the same input."""
+    if yaw is not None and not isfinite(yaw):
+        raise ValueError('invalid heading')
+    opponents = tuple(opponents)
+    plans = candidates(team, pos, tokens, seconds, golden, opponents, allow_pair, baseline=baseline)
+    if not plans:
+        return None
+    grid = _Roadmap([*opponents, *((*t['xy'], 34) for t in tokens)], cache=not baseline)
+    best = None
+    for opt in (plans[:5] if baseline else plans):
+        # The direct distance underestimates travel. Turns and detours cannot
+        # improve this bound. Do not discard a reachable sixth option.
+        if not baseline and best and opt['value'] < best['value']-1e-12:
+            break
+        turn = abs(remainder(opt['yaw']-yaw, 2*pi))/.9 if yaw is not None else pi/.9
+        lower = opt['eta'] + turn
+        if not baseline and (lower > seconds or (best and opt['merit']/lower < best['value']-1e-12)):
+            continue
+        path = grid.path(pos, opt['stage'])
+        if not path:
+            continue
+        walk = sum(dist(a, b) for a,b in zip(path, path[1:]))
+        eta = opt['eta'] + (walk-dist(pos, opt['stage']))/300 + turn
+        if eta <= seconds and (best is None or opt['merit']/eta > best['value']):
+            best = dict(opt, path=path, eta=eta, value=opt['merit']/eta)
+    return best
+
+
 def align(x,y,yaw_error):
     """Local forward/lateral token offset mm, desired minus actual yaw in rad. Return mm/s, mm/s, mrad/s.
     Approach only; stop for replanning outside final window. No reverse without rear observation."""

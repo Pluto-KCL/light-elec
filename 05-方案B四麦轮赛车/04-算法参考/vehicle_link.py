@@ -3,10 +3,11 @@
 This module never opens a serial port or arms the car. The application owns the
 latest-only queue, real timestamps, interlocks, collision checks and UART write.
 """
+from copy import deepcopy
 from dataclasses import dataclass
 import math
 
-from feedback import MAX_FRAME_MS, PositionLoop, Reports, prepare_floor
+from feedback import MAX_FRAME_MS, MAX_REPORT_MS, PositionLoop, Reports, prepare_floor
 from localize import at_time, wall_observations
 from planner import world
 from protocol import telemetry
@@ -107,6 +108,46 @@ class VehicleLink:
         self.status = dict(frame.state, t_ms=t, pose=pose, walls=sorted({o[0] for o in obs}),
                            correction_reason=self.loop.gate.reason, scene_checked=False)
         return True
+
+    def planning_snapshot(self, now_ms, remaining_s, *, scene_checked=False, opponents=None):
+        """Copy once per accepted frame. Compute planning and disk I/O off the control thread.
+
+        opponents: verified world discs at exposure, (x, y, radius[, vx, vy]).
+        None means unknown coverage. An empty list requires independent clearance.
+        The 17 byte report carries pose only. Velocity below is estimated, not raw sensors.
+        """
+        loop = self.loop
+        t = loop.frame_t
+        if t is None or not loop.poses or not loop.armed or loop.stopped:
+            return None
+        stamp, latest = loop.poses[-1]
+        expires = min(t + MAX_FRAME_MS-loop.tx_ms, stamp+MAX_REPORT_MS)
+        if not math.isfinite(now_ms) or not 0 <= remaining_s <= 120:
+            raise ValueError('snapshot clock')
+        ready = (scene_checked is True and opponents is not None and stamp <= now_ms <= expires
+                 and loop.pending is None and loop.basis_start is None)
+        discs = list(opponents) if opponents is not None else []
+        # A clipped opponent box is evidence of incomplete coverage, not free space.
+        if (self.status.get('opponent_boxes', 0) > len(self.opponents_world)
+                or any(not any(math.dist(p, b[:2]) <= b[2] for b in discs)
+                       for p in self.opponents_world)):
+            ready = False
+        twist = None
+        if len(loop.poses) >= 2:
+            prev_stamp, prev = loop.poses[-2]
+            dt = (stamp-prev_stamp)/1000
+            if .005 <= dt <= .060:
+                da = math.remainder(latest[2]-prev[2], 2*math.pi)
+                angle = prev[2]+da/2
+                c, s = math.cos(angle), math.sin(angle)
+                u, v = (latest[0]-prev[0])/dt, (latest[1]-prev[1])/dt
+                twist = (u*c+v*s, v*c-u*s, da*1000/dt)
+        return deepcopy(dict(team=self.team, t_ms=t, now_ms=now_ms, expires_ms=expires,
+                             remaining_s=remaining_s, epoch=loop.epoch, scene_checked=ready,
+                             pose=loop.frame_pose, pose_now=latest, pose_ms=stamp, twist=twist,
+                             tracks=self.objects, tokens=loop.tokens, opponents=discs,
+                             vision=self.status, mcu_ms=loop.tick, previous_packet=loop.last,
+                             previous_packet_ms=loop.last_packet))
 
     def _expected(self, uid):
         pose = self.loop.frame_pose

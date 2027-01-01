@@ -13,12 +13,12 @@ static void update(uint16_t seq){put16(data+2,seq);put16(data+19,crc16(data,19))
 /* Optional host-only, line oriented simulation. Each request is one hex-encoded
    V2 command. Return a real F407 report followed by simulated ground truth.
    Duplicate frames, sequence echo and CRC are exercised across the language boundary. */
-static int bridge(void){
+static int bridge(bool push){
  Config cfg=testcfg();
  Car car;uint16_t counts[4]={0};
- Vec actual={1.0f,.5f,0};
+ Vec actual=push?(Vec){.600f,-.025f,0}:(Vec){1.0f,.5f,0};
  float wheel[4]={0},fraction[4]={0};
- if(!arm(&car,cfg,(Vec){1.020f,.485f,.030f},counts,0))return 1;
+ if(!arm(&car,cfg,push?actual:(Vec){1.020f,.485f,.030f},counts,0))return 1;
  unsigned now=0;
  for(;;){
   uint8_t telemetry[17],request[21];
@@ -59,7 +59,8 @@ static int bridge(void){
  }
 }
 int main(int argc,char **argv){
- if(argc==2&&strcmp(argv[1],"--bridge")==0)return bridge();
+ if(argc==2&&strcmp(argv[1],"--bridge")==0)return bridge(false);
+ if(argc==2&&strcmp(argv[1],"--push-bridge")==0)return bridge(true);
  Config cfg=testcfg();Car car;uint16_t q[4]={65532,1,0,0};
  assert(!arm(&car,(Config){0},(Vec){0},q,0));
  assert(arm(&car,cfg,(Vec){0},q,0));

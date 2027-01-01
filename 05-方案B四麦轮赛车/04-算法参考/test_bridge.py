@@ -20,9 +20,9 @@ def fixed_lines(truth):
             ('N', body(1160, 1000), body(1450, 1000))]
 
 
-def exchange(exe, steps, decide):
+def exchange(exe, steps, decide, *, push=False):
     history = []
-    with subprocess.Popen([str(Path(exe).resolve()), '--bridge'], stdin=subprocess.PIPE,
+    with subprocess.Popen([str(Path(exe).resolve()), '--push-bridge' if push else '--bridge'], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, encoding='ascii') as p:
         try:
             for i in range(steps+1):
