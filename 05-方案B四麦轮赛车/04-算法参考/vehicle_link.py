@@ -109,6 +109,21 @@ class VehicleLink:
                            correction_reason=self.loop.gate.reason, scene_checked=False)
         return True
 
+    def visual_opponent_discs(self, covering_radius_mm):
+        """Return raw field-frame observations, never a clearance certificate.
+
+        The projected box bottom is a ground reference, not a measured vehicle
+        centre. Supply a calibrated radius covering the whole opponent about
+        that point, including projection error. None denotes missing coverage.
+        """
+        if not math.isfinite(covering_radius_mm) or covering_radius_mm <= 0:
+            raise ValueError('need an observed covering radius')
+        if (self.status.get('opponent_supported') is not True
+                or self.status.get('opponent_boxes') != len(self.opponents_world)
+                or not all(all(map(math.isfinite,p)) for p in self.opponents_world)):
+            return None
+        return [(x,y,covering_radius_mm) for x,y in self.opponents_world]
+
     def planning_snapshot(self, now_ms, remaining_s, *, scene_checked=False, opponents=None):
         """Copy once per accepted frame. Compute planning and disk I/O off the control thread.
 

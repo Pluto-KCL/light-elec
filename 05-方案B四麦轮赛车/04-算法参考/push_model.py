@@ -89,8 +89,8 @@ def _collision(a, b, obstacles, elapsed, envelope=215):
     return False
 
 
-def _inside(p):
-    return abs(p[0]) < 1285 and abs(p[1]) < 785
+def _inside(p, envelope):
+    return abs(p[0])+envelope < 1500 and abs(p[1])+envelope < 1000
 
 
 def _touch(pose, pieces):
@@ -145,7 +145,7 @@ def contact_at_report(pose, latest, pieces, dt_ms):
     return pieces
 
 
-def rollout(pose, pieces, twist, command, obstacles=(), slip=Slip()):
+def rollout(pose, pieces, twist, command, obstacles=(), slip=Slip(), *, envelope=215.):
     """Hold one candidate command for 500 ms. None means infeasible.
     Check all 25 substeps. Return samples only at 100, 300 and 500 ms.
     Obstacles must be world (x, y, radius, vx, vy) at the initial time.
@@ -155,7 +155,9 @@ def rollout(pose, pieces, twist, command, obstacles=(), slip=Slip()):
             or not 1 <= len(pieces) <= 2 or any(not _vector(p, 2) for p in pieces)
             or any(not _vector(b, 5) or b[2] < 0 for b in obstacles)):
         raise ValueError('invalid model input')
-    if (not _inside(pose) or not 0 <= command[0] <= 160 or abs(command[1]) > 80
+    if not isfinite(envelope) or envelope < 215:
+        raise ValueError('unsafe local envelope')
+    if (not _inside(pose,envelope) or not 0 <= command[0] <= 160 or abs(command[1]) > 80
             or abs(command[2]) > 500 or hypot(*twist[:2]) > 600 or abs(twist[2]) > 2099):
         return None
     if len(pieces) == 2 and dist(*pieces) < 2*RADIUS-1e-6:
@@ -171,7 +173,7 @@ def rollout(pose, pieces, twist, command, obstacles=(), slip=Slip()):
     for i in range(HORIZON):
         old = pose
         pose, twist = advance(old, twist, command, slip)
-        if not _inside(pose) or _collision(old, pose, obstacles, i*DT):
+        if not _inside(pose,envelope) or _collision(old, pose, obstacles, i*DT,envelope):
             return None
         contact = _touch(pose, pieces)
         if contact is None:
@@ -191,7 +193,8 @@ def centre(pieces):
     return tuple(sum(q[i] for q in pieces)/len(pieces) for i in (0, 1))
 
 
-def local_step(pose, pieces, twist, goal, yaw, obstacles=(), slip=Slip()):
+def local_step(pose, pieces, twist, goal, yaw, obstacles=(), slip=Slip(), *,
+               envelope=215., residual_model=None):
     """Sampled receding-horizon advice. Re-evaluate on the next real observation.
     Never propose reverse, and never boost output using an unobserved state.
     """
@@ -214,7 +217,7 @@ def local_step(pose, pieces, twist, goal, yaw, obstacles=(), slip=Slip()):
     if any(not _vector(b, 5) or b[2] < 0 for b in obstacles):
         raise ValueError('invalid obstacle')
     obstacles = tuple(b for b in obstacles
-                      if dist(pose[:2], b[:2]) <= 450+215+b[2]+.5*hypot(*b[3:]))
+                      if dist(pose[:2], b[:2]) <= 450+envelope+b[2]+.5*hypot(*b[3:]))
     # No forward command when the alignment gate is closed. Include a
     # stationary alternative, so prediction cannot force movement.
     aligned = abs(y) < 10 and abs(da) < .07
@@ -229,7 +232,7 @@ def local_step(pose, pieces, twist, goal, yaw, obstacles=(), slip=Slip()):
             lateral = round(min(80, max(-80, (2*y-x*w/1000)/slip.lateral)))
             for vy in dict.fromkeys((0, lateral, round(lateral/2))):
                 cmd = (vx, vy, w)
-                result = rollout(pose, pieces, twist, cmd, obstacles, slip)
+                result = rollout(pose, pieces, twist, cmd, obstacles, slip,envelope=envelope)
                 if result is None:
                     continue
                 final = result['samples'][-1]
@@ -240,6 +243,18 @@ def local_step(pose, pieces, twist, goal, yaw, obstacles=(), slip=Slip()):
                 # matching heading and leaving reserve beside each wing.
                 cost = (dist(xy, goal) + max(0., u-CONTACT) + 2*abs(v) + 450*heading
                         + 2*max(0., 12-result['edge_mm']) + .01*abs(vy) + .002*abs(w))
+                if residual_model is not None:
+                    # Only rank actions already accepted by the deterministic
+                    # collision and contact tests. Never rewrite observed state.
+                    error = residual_model.predict(pose,pieces,twist,cmd,slip)
+                    if error is not None:
+                        if not _vector(error,2) or hypot(*error)>40:
+                            raise ValueError('unbounded residual')
+                        c,s = cos(pose[2]),sin(pose[2])
+                        corrected = (xy[0]+c*error[0]-s*error[1],xy[1]+s*error[0]+c*error[1])
+                        extra = max(0.,dist(corrected,goal)-dist(xy,goal))
+                        result.update(residual_500_body_mm=error,model_penalty_mm=extra)
+                        cost += extra
                 if best is None or cost < best['cost']:
                     best = dict(result, command=cmd, cost=cost,
                                 phase='align' if not aligned else ('push' if near else 'approach'))

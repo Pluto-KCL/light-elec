@@ -1,9 +1,10 @@
-"""V4.2 advisory planning. World mm (red goal -X), yaw rad CCW. No actuator/serial writes."""
+"""V5 advisory planning. World mm (red goal -X), yaw rad CCW. No actuator/serial writes."""
 from math import hypot,cos,sin,atan2,dist,pi,remainder,isfinite
 from heapq import heappush, heappop
 
 from push_model import Slip, contact_margin
 from travel_time import DEFAULT_TIMING, SETUP_S
+from match_config import DEFAULT_OPTIONS
 
 def world(pose,local):
     x,y,yaw=pose;u,v=local
@@ -14,14 +15,14 @@ def in_goal(team,p,margin=0):
     x,y=p;depth=(x if team=='white' else -x)-1100;pad=33.5+margin
     return pad<depth<400-pad and abs(y)<300-pad
 
-def route(p,g):
+def route(p,g, *, stage_mm=248.5, exit_mm=248.5):
     dx,dy=g[0]-p[0],g[1]-p[1];d=hypot(dx,dy)
     if d<1:raise ValueError('already at target')
     ux,uy=dx/d,dy/d
     def behind(a,b):return (a[0]-ux*b,a[1]-uy*b)
-    return dict(yaw=atan2(uy,ux),stage=behind(p,248.5),
+    return dict(yaw=atan2(uy,ux),stage=behind(p,stage_mm),
                 contact=behind(p,168.5),finish=behind(g,168.5),
-                exit=behind(g,248.5),distance=d,goal=g)
+                exit=behind(g,exit_mm),distance=d,goal=g)
 
 def distance_to_segment(p,a,b):
     x,y=b[0]-a[0],b[1]-a[1]
@@ -177,7 +178,8 @@ def astar(start, goal, blocks, step=50, radius=205, *, simplify=True,
 
 
 def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pair=False, *,
-               baseline=False, yaw=None, timing=DEFAULT_TIMING, slip=Slip()):
+               baseline=False, yaw=None, timing=DEFAULT_TIMING, slip=Slip(),
+               stage_mm=248.5, exit_mm=248.5, radius=205.):
     """Rank straight pushes by an optimistic score/time bound, before A*."""
     if baseline:
         timing = None
@@ -212,15 +214,15 @@ def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pai
             goal = (-1280 if team == 'red' else 1280, y)
             if dist(p, goal) < 1:
                 continue
-            r = route(p, goal)
+            r = route(p, goal, stage_mm=stage_mm, exit_mm=exit_mm)
             c, s = cos(r['yaw']), sin(r['yaw'])
             if any(abs(u*c+v*s) > 6 for u,v in offsets):
                 continue
             if not all(in_goal(team, (goal[0]+u, goal[1]+v), 25) for u,v in offsets):
                 continue
-            if not all(legal(r[k], 205) for k in ('stage', 'contact', 'finish', 'exit')):
+            if not all(legal(r[k], radius) for k in ('stage', 'contact', 'finish', 'exit')):
                 continue
-            if any(distance_to_segment((x, y0), r['stage'], goal) <= 205+rad for x,y0,rad in opponents):
+            if any(distance_to_segment((x, y0), r['stage'], goal) <= radius+rad for x,y0,rad in opponents):
                 continue
             if any(distance_to_segment(t['xy'], r['stage'], goal) < 168
                    for i,t in enumerate(tokens) if i not in group):
@@ -258,8 +260,13 @@ def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pai
 
 
 def choose(team, pos, tokens, seconds, opponents=(), golden=False, allow_pair=False, yaw=None,
-           *, baseline=False, simplify=True, timing=DEFAULT_TIMING, slip=Slip()):
-    """Use timing=None for V4.1. baseline=True preserves all V3.1 assumptions."""
+           *, baseline=False, simplify=True, timing=DEFAULT_TIMING, slip=Slip(),
+           options=DEFAULT_OPTIONS):
+    """Plan from a checked snapshot. options=None selects the V4.2 single-step reference."""
+    if options is not None and timing is not None and not baseline:
+        from strategy import plan_match
+        return plan_match(team, pos, tokens, seconds, opponents, golden, allow_pair,
+                          yaw, timing, slip, options, simplify)
     if baseline:
         timing = None
     opponents = tuple(opponents)

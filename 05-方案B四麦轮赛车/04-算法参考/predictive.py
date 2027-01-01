@@ -2,8 +2,11 @@
 from math import dist, isfinite, remainder, tau
 
 from planner import choose, in_goal
+from match_config import DEFAULT_OPTIONS
+from opponents import OpponentTracker
+from safe_intervals import MovingField
 from travel_time import DEFAULT_TIMING
-from push_model import Slip, ZERO, centre, contact_at_report, local_step, slip_delta
+from push_model import Slip, ZERO, body, centre, contact_at_report, local_step, slip_delta
 
 MAX_AGE_MS = 110
 
@@ -29,18 +32,25 @@ class PushPlanner:
     never coordinates predicted in place of an observation.
     """
     def __init__(self, team, *, golden=False, pair=False, slip=Slip(), simplify=True,
-                 timing=DEFAULT_TIMING):
+                 timing=DEFAULT_TIMING, options=DEFAULT_OPTIONS, residual_model=None):
         if team not in ('red', 'white'):
             raise ValueError('team')
         self.team, self.golden = team, golden
         self.pair, self.slip = pair and not golden, slip
         self.simplify, self.timing = simplify, timing
+        self.options = options if timing is not None else None
+        self.residual_model = residual_model
+        self.tracker = OpponentTracker() if self.options and self.options.tracking else None
         self.lock = None
         self.last = self.epoch = self.last_now = None
         self.reference = None
         self.bias = (0., 0.)
 
     def _reset(self, reason):
+        if self.tracker and reason in ('old_frame','clock_break','team_mismatch','unchecked',
+                                      'stale','time_or_pose_break','invalid_state','pose_time',
+                                      'invalid_opponents','relocalize'):
+            self.tracker.reset()
         self.lock = None
         return _hold(reason)
 
@@ -48,6 +58,12 @@ class PushPlanner:
         """Input is a snapshot with world tracks, calibrated exposure and latest pose.
         Every call is an observation, not a heartbeat. Unchecked scenes invalidate locks.
         """
+        decision = self._decide(row)
+        if self.tracker and self.tracker.last == row['t_ms'] and self.tracker.report:
+            decision['opponent_tracks'] = self.tracker.report
+        return decision
+
+    def _decide(self, row):
         t = row['t_ms']
         now = row.get('now_ms', t)
         epoch = row.get('epoch', 0)
@@ -86,20 +102,31 @@ class PushPlanner:
             return self._reset('pose_time')
         if any(q.get('last_seen_ms') != t and q.get('team') == self.team for q in tracks):
             return self._reset('unconfirmed_target')
-        opponents = obstacles_at(row)
+        try:
+            opponents = self.tracker.update(row) if self.tracker else obstacles_at(row)
+        except (ValueError, TypeError):
+            return self._reset('invalid_opponents')
         if self.lock is None:
             # Expensive path planning belongs off the 20 ms heartbeat thread.
-            plan = choose(self.team, pose[:2], tracks, seconds, [b[:3] for b in opponents],
+            global_discs = opponents if self.options else [b[:3] for b in opponents]
+            plan = choose(self.team, pose[:2], tracks, seconds, global_discs,
                           self.golden, self.pair, pose[2], simplify=self.simplify,
-                          timing=self.timing, slip=self.slip)
+                          timing=self.timing, slip=self.slip, options=self.options)
             if not plan:
                 return _hold('no_path')
             selected = [tracks[i] for i in plan['indices']]
             ids = [q['uid'] for q in selected]
             plan['uid'] = ids
+            if 'schedule' in plan:
+                spin = plan['turn_s'] if plan['turn_at']=='start' else 0.
+                if plan['schedule'][0][1] > spin+1e-6:
+                    # Never sleep or send a timed motion. Re-evaluate the next exposure.
+                    return dict(phase='wait',reason='yield_to_opponent',command=ZERO,suggestion=plan)
             # Hand over before approaching closer than the inflated A* radius.
             # Do not skip the waypoints of a detour, even in a short approach.
+            x,y = body(pose,centre([q['xy'] for q in selected]))
             if (dist(pose[:2], plan['stage']) > 55 or len(plan['path']) > 2
+                    or (self.options and (x>340 or abs(y)>85))
                     or abs(remainder(plan['yaw']-pose[2], tau)) > .35):
                 return dict(phase='travel', reason='follow_path', command=ZERO, suggestion=plan)
             self.lock = (tuple(ids), plan['goal'], plan['yaw'])
@@ -127,18 +154,29 @@ class PushPlanner:
             return dict(self._reset('verify_goal'), bias_mm=self.bias)
         if any(abs(p[0]) >= abs(goal[0]) and p[0]*goal[0] > 0 for p in pieces+shifted):
             return self._reset('goal_geometry')
-        if dist(centre(pieces), goal)/160 > seconds:
+        pending = dist(centre(pieces), goal)
+        required = (self.timing.push_seconds(pending,self.slip) if self.options else pending/160)
+        if required > seconds:
             return self._reset('insufficient_time')
         twist = row.get('twist')
         if twist is None:
             return _hold('need_velocity')
-        blocks = opponents + [(*q['xy'], 34, 0., 0.) for q in tracks if q['uid'] not in ids]
+        if self.options:
+            fixed = [b for b in opponents if not (b[3] or b[4])]
+            moving = [b for b in opponents if b[3] or b[4]]
+            field = MovingField(moving,.5,self.options.horizon,self.options.moving_pad)
+            # If an opponent hits a field wall within the rollout, keep its
+            # stationary endpoint as an additional conservative exclusion.
+            opponents = fixed + [(x,y,r,u,v) for _,_,x,y,u,v,r in field.segments]
+        blocks = opponents + [(*q['xy'],34,0.,0.) for q in tracks if q['uid'] not in ids]
+        envelope = max(215.,self.options.radius) if self.options else 215.
         # Only the forecast starts from extrapolated contact. Vote, lock, goal
         # checks and position corrections above require real measurements.
         preview_pieces = contact_at_report(row['pose'], pose, pieces, pose_ms-t)
         if preview_pieces is None:
             return self._reset('contact_uncertain')
-        result = local_step(pose, preview_pieces, twist, goal, yaw, blocks, self.slip)
+        result = local_step(pose,preview_pieces,twist,goal,yaw,blocks,self.slip,
+                            envelope=envelope,residual_model=self.residual_model)
         if result is None:
             return self._reset('no_safe_rollout')
         return dict(result, reason='preview_only', bias_mm=self.bias, projection_ms=pose_ms-t,

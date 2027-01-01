@@ -163,7 +163,7 @@ class TimingTests(unittest.TestCase):
     def test_order_and_deadline(self):
         t = MecanumTiming(300, .8)
         for start, order in [((1050, 0), 'start'), ((50, 630), 'stage')]:
-            plan = p.choose('red', start, [chip()], 55, yaw=pi/2, timing=t)
+            plan = p.choose('red', start, [chip()], 55, yaw=pi/2, timing=t, options=None)
             self.assertEqual(plan['turn_at'], order)
             self.assertEqual(plan['travel_yaw'], pi/2 if order=='stage' else plan['yaw'])
             self.assertAlmostEqual(plan['travel_s'], reference_seconds(plan['path'], plan['travel_yaw'], t))
@@ -171,12 +171,12 @@ class TimingTests(unittest.TestCase):
             self.assertAlmostEqual(plan['value'], plan['merit']/plan['eta'])
         args = ('red',(1050,0),[chip()])
         obs = [(540,0,205)]
-        out = p.choose(*args, 50, obs, yaw=pi)
-        self.assertIsNotNone(p.choose(*args, out['eta'], obs, yaw=pi))
-        self.assertIsNone(p.choose(*args, out['eta']-1e-5, obs, yaw=pi))
-        self.assertIsNotNone(p.choose(*args, 14, obs, yaw=pi, timing=None))
-        self.assertIsNone(p.choose(*args, 14, obs, yaw=pi))
-        unknown = p.choose(*args, 50, obs)
+        out = p.choose(*args, 50, obs, yaw=pi, options=None)
+        self.assertIsNotNone(p.choose(*args, out['eta'], obs, yaw=pi, options=None))
+        self.assertIsNone(p.choose(*args, out['eta']-1e-5, obs, yaw=pi, options=None))
+        self.assertIsNotNone(p.choose(*args, 14, obs, yaw=pi, timing=None, options=None))
+        self.assertIsNone(p.choose(*args, 14, obs, yaw=pi, options=None))
+        unknown = p.choose(*args, 50, obs, options=None)
         self.assertAlmostEqual(unknown['turn_s'], pi/.9)
         self.assertEqual(unknown['travel_yaw'], unknown['yaw'])
 
@@ -196,7 +196,7 @@ class TimingTests(unittest.TestCase):
             obs = [(530*sign, rng.randint(-160,160), 200)] if i%3 else []
             golden, pair, seconds = i%7 == 0, i%4 == 0, rng.randint(12,29)
             t, slip = MecanumTiming(rng.uniform(205,430),.83), Slip(.93,.86)
-            out = p.choose(team,start,chips,seconds,obs,golden,pair,yaw,timing=t,slip=slip)
+            out = p.choose(team,start,chips,seconds,obs,golden,pair,yaw,timing=t,slip=slip, options=None)
             blocks = [*obs, *((*q['xy'],34) for q in chips)]
             expected = []
             opts = p.candidates(team,start,chips,1e6,golden,obs,pair,timing=None)
@@ -284,7 +284,7 @@ int main(void) {
         lines = fixture.read_text(encoding='utf-8').splitlines()
         for predict in (False,True):
             def run(**options):
-                return next(replay(lines, 'red', predict=predict, **options))
+                return next(replay(lines, 'red', predict=predict, options=None, **options))
             old = run(timing=None)['suggestion']
             result = run()
             new = result['suggestion']

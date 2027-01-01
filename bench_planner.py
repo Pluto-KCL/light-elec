@@ -142,7 +142,7 @@ def time_compare(n, timing):
 
     fixed = ('red', (1150,125), chips, 110, [(519,47,205)])
     for profile in (None,timing):
-        candidate = p.choose(*fixed, yaw=pi, timing=profile)
+        candidate = p.choose(*fixed, yaw=pi, timing=profile, options=None)
         path = candidate['path']
         print('  fixed', 'V4.1' if profile is None else 'V4.2',
               'length mm', round(sum(map(dist,path,path[1:])),2),
@@ -154,7 +154,7 @@ def time_compare(n, timing):
         plans = [None,None]
         for k in (j%2,1-j%2):
             t = perf_counter()
-            plans[k] = p.choose('red',start,chips,110,obs,yaw=yaw,timing=timing if k else None)
+            plans[k] = p.choose('red',start,chips,110,obs,yaw=yaw,timing=timing if k else None, options=None)
             compute[k].append((perf_counter()-t)*1000)
         old, new = plans
         if not old or not new or old['indices'] != new['indices'] or old['merit'] != new['merit']:

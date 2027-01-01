@@ -70,7 +70,7 @@ class TraceWriter:
     def __exit__(self, *args):
         self.file.close()
 
-    def write(self, scene, *, sensors=None, outcome=None, decision=None):
+    def write(self, scene, *, sensors=None, outcome=None, decision=None, applied=None):
         t = scene['t_ms']
         if not math.isfinite(t) or t <= self.last:
             raise ValueError('trace needs one row per new exposure')
@@ -82,6 +82,10 @@ class TraceWriter:
                 raise ValueError('bad or unsynchronized sensor sample')
         record = dict(schema='push-trace-v1', scene=scene, sensors=sensors, outcome=outcome,
                       decision=decision)
+        if applied is not None:
+            from world_model import check_applied
+            check_applied(scene, applied)
+            record['applied'] = applied
         self.file.write(json.dumps(record, allow_nan=False, ensure_ascii=False)+'\n')
         self.file.flush()
         self.last = t
