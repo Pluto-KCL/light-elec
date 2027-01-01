@@ -3,6 +3,8 @@
 #define B2_MOTION_H
 #include <stdbool.h>
 #include <stdint.h>
+/* V2 pose innovation. Keep in sync with protocol.POSE_GAIN on the X5. */
+#define POSE_GAIN 0.30f
 typedef struct {float x,y,w;} Vec; /* pose: w is yaw, velocity: w is yaw rate */
 typedef struct {
  float r,k,ky,cpr[4],free_rad[4],limit;

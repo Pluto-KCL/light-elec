@@ -96,7 +96,7 @@ bool receive(Car *c,const uint8_t *p,unsigned n,uint32_t now){
   int dx=signed16(p+11),dy=signed16(p+13),da=signed16(p+15);
   float x=dx*.001f,y=dy*.001f,a=da*.001f;
   if(hypotf(dx,dy)>120||abs(da)>149){halt(c);return false;}
-  c->pose.x+=.30f*x;c->pose.y+=.30f*y;c->pose.w=wrap(c->pose.w+.30f*a);
+  c->pose.x+=POSE_GAIN*x;c->pose.y+=POSE_GAIN*y;c->pose.w=wrap(c->pose.w+POSE_GAIN*a);
  }
  c->frame_age=le(p+17);c->seq=seq;c->mode=(uint8_t)mode;c->target=t;c->last_rx=now;c->has_rx=true;return true;
 }

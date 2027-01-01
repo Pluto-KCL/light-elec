@@ -1,6 +1,10 @@
 """V2 wire codec, no live actuation. Little endian. mm, mm/s, mrad, mrad/s."""
 from pathlib import Path
 import binascii,math,struct,json
+
+# The F407 applies this fraction once. Only rebase host history after an exact ACK.
+POSE_GAIN = 0.30
+
 def crc(data):
     return struct.pack('<H',binascii.crc_hqx(data,65535))
 def command(seq,mode,xyz=(0,0,0),age_ms=0,correction=None):

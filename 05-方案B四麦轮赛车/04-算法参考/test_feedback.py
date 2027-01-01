@@ -355,5 +355,176 @@ class Feedback(unittest.TestCase):
         self.assertFalse(link.status['scene_checked'])
 
 
+class TimingAndTracking(unittest.TestCase):
+    def test_real_frame_ages_across_correction(self):
+        # The same 12 timing combinations exercise valid delays and one honest timeout.
+        for period in (20, 40, 60):
+            for latency in (20, 40, 60, 80):
+                with self.subTest(period=period, latency=latency):
+                    loop = PositionLoop()
+                    count = 0
+                    for t in range(0, 1001, 20):
+                        loop.report(fake_report(t, POSE, loop.seq), t)
+                        if t < latency:
+                            continue
+                        if (t-latency) % period == 0:
+                            self.assertTrue(loop.observe_verified(t-latency, OBS))
+                        packet = loop.packet(t, GOAL, permitted=True)
+                        age = latency + (t-latency) % period + 5
+                        if age > 110:
+                            self.assertEqual(packet[4], 0)
+                            self.assertEqual(loop.last['reason'], 'stale_frame')
+                            break
+                        self.assertEqual(packet[4] & 127, 2)
+                        self.assertEqual(loop.last['age_ms'], age)
+                        count += int(bool(packet[4] & 128))
+                    self.assertEqual(loop.stopped, (latency, period) == (80, 60))
+                    if not loop.stopped:
+                        self.assertGreater(count, 1)
+
+    def test_ack_rebases_moving_history_and_wraps(self):
+        from feedback import PoseShift
+        pivot = (400, -120, 3.137)
+        s = PoseShift(pivot, (40, -50, 80))
+        p = s.pose((300, -120, 3.137))
+        np.testing.assert_allclose(p, [412-100*math.cos(.024), -135-100*math.sin(.024),
+                                       3.161-2*math.pi], atol=1e-6)
+
+    @staticmethod
+    def ready_link():
+        cfg, image = fixture()
+        pipe = Pipeline(cfg, detector=StubDetector())
+        frame = process_frame(pipe, image, 0)
+        link = VehicleLink('red', cfg['wall_profile'], tx_ms=5)
+        link.report(fake_report(0, POSE), 0)
+        for i in range(1, 4):
+            t = i*20
+            link.report(fake_report(t, POSE, i-1), t)
+            link.accept(replace(frame, exposure_ms=t-20), t)
+            link.packet(t, GOAL, permitted=True)
+        return link, frame
+
+    def test_late_image_tracks_only(self):
+        link, frame = self.ready_link()
+        self.assertEqual(link.loop.pending, 3)
+        old = link.objects[0]
+        self.assertEqual(old['team'], 'red')
+        hold = link.packet(65, GOAL, permitted=True, approach_uid=old['uid'])
+        self.assertEqual(hold[4], 1)
+        self.assertEqual(struct.unpack_from('<3h', hold, 5), (0, 0, 0))
+        link.report(fake_report(80, (1014, 489, .021), 3), 80)
+        self.assertEqual(link.loop.epoch, 1)
+        self.assertEqual(link.objects[0]['uid'], old['uid'])
+        np.testing.assert_allclose(link.objects[0]['xy'], link.loop.shift.point(old['xy']))
+        self.assertTrue(link.accept(replace(frame, exposure_ms=55), 80))
+        self.assertFalse(link.accept(replace(frame, exposure_ms=55), 81))
+        self.assertEqual(link.loop.gate.reason, 'tracking_only')
+        self.assertFalse(link.loop.gate.history)
+        self.assertEqual(link.objects[0]['uid'], old['uid'])
+        self.assertEqual(link.packet(80, GOAL, permitted=True)[4], 2)
+        self.assertEqual(link.loop.last['age_ms'], 30)
+        link.report(fake_report(100, (1014, 489, .021), 4), 100)
+        self.assertTrue(link.accept(replace(frame, exposure_ms=80), 100))
+        self.assertEqual(link.loop.gate.reason, 'confirming')
+
+    def test_skipped_ack_does_not_transfer_lock(self):
+        link, frame = self.ready_link()
+        before = {t['uid'] for t in link.objects}
+        self.assertTrue(before)
+        link.packet(70, GOAL, permitted=True)
+        link.report(fake_report(80, POSE, 4), 80)
+        self.assertIsNone(link.loop.shift)
+        self.assertFalse(link.objects)
+        self.assertFalse(link.accept(replace(frame, exposure_ms=60), 80))
+        link.report(fake_report(100, POSE, 4), 100)
+        self.assertTrue(link.accept(replace(frame, exposure_ms=95), 100))
+        self.assertFalse(before & {t['uid'] for t in link.objects})
+        self.assertTrue(all(o['team'] == 'unknown' for o in link.objects))
+
+
+class WorkerAndRecovery(unittest.TestCase):
+    def test_retry_then_recover(self):
+        cfg, image = fixture()
+        detector = Fake(RuntimeError('transient fault'))
+        pipe = Pipeline(cfg, detector=detector)
+        for i in (1, 2, 3):
+            self.assertEqual(len(pipe.infer(image)), 4)
+            self.assertEqual(pipe.vision.status['consecutive_errors'], i)
+        self.assertEqual(pipe.vision.status['retry_after_frames'], 10)
+        detector.values = StubDetector()(image)
+        for i in range(10):
+            self.assertEqual(len(pipe.infer(image)), 4)
+            self.assertEqual(pipe.vision.status['backend'], 'opencv')
+            self.assertEqual(pipe.vision.status['retry_after_frames'], 9-i)
+        pipe.infer(image)
+        self.assertEqual(pipe.vision.status['backend'], 'mock-boxes')
+        self.assertEqual(pipe.vision.status['consecutive_errors'], 0)
+
+    def test_empty_and_bad_outputs(self):
+        cfg, image = fixture()
+        d = Fake([])
+        p = Pipeline(cfg, detector=d)
+        for _ in range(4):
+            p.infer(image)
+            self.assertEqual(p.vision.status['consecutive_errors'], 0)
+        d.values = [Box('red_piece', .85, (2, 3, math.inf, 7))]
+        self.assertEqual(len(p.infer(image)), 4)
+        self.assertEqual(p.vision.status['consecutive_errors'], 1)
+        p = Pipeline(cfg, detector=d, cv_only=True)
+        self.assertEqual(len(p.infer(image)), 4)
+        self.assertEqual(p.vision.status['reason'], 'cv_only')
+
+    def test_busy_camera_drops_backlog_and_preserves_buffer(self):
+        from threading import Event
+        from vision_worker import VisionWorker
+        entered, resume = Event(), Event()
+        cfg, img = fixture()
+        calls = []
+
+        class Slow(StubDetector):
+            def __call__(self, image):
+                calls.append(int(image[0, 0, 0]))
+                if len(calls) == 1:
+                    entered.set()
+                    if not resume.wait(3):
+                        raise TimeoutError('test did not release worker')
+                return super().__call__(image)
+
+        pipe = Pipeline(cfg, detector=Slow())
+        with VisionWorker(pipe, walls=False) as worker:
+            try:
+                self.assertTrue(worker.submit(img, 10))
+                self.assertTrue(entered.wait(2))
+                self.assertIsNone(worker.latest())
+                img[0, 0, 0] = 121
+                self.assertTrue(worker.submit(img, 20))
+                img[0, 0, 0] = 122
+                self.assertTrue(worker.submit_read(42_000_000, img, camera_delay_ms=12))
+                img[0, 0, 0] = 123
+                self.assertFalse(worker.submit(img, 25))
+            finally:
+                resume.set()
+            self.assertTrue(worker.wait_ready(timeout=3, after_ms=20))
+            latest = worker.latest()
+            self.assertEqual(latest.exposure_ms, 30)
+            self.assertEqual(latest.state['dropped'], 1)
+            self.assertEqual(worker.processed, 2)
+            self.assertEqual(calls, [120, 122])
+            self.assertEqual(len(latest.tokens), 4)
+            self.assertIsNone(latest.floor)
+
+    def test_worker_failure_visible_to_control(self):
+        from vision_worker import VisionWorker
+        cfg, img = fixture()
+        with VisionWorker(Pipeline(cfg, cv_only=True)) as worker:
+            with self.assertRaises(ValueError):
+                worker.submit_read(12_000_000, img, camera_delay_ms=-1)
+            worker.submit(img[::2], 40)
+            with self.assertRaises(RuntimeError):
+                worker.wait_ready(timeout=2)
+            with self.assertRaises(RuntimeError):
+                worker.latest()
+
+
 if __name__ == '__main__':
     unittest.main()

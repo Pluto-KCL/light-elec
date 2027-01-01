@@ -45,10 +45,33 @@ class VehicleLink:
         self.opponents_world = []
         self.status = {}
 
+    def report(self, raw, sample_ms):
+        """Handle one synchronized report and maintain the tracker in the same world frame."""
+        old_epoch = self.loop.epoch
+        if not self.loop.report(raw, sample_ms):
+            return False
+        changed = old_epoch != self.loop.epoch
+        if (not self.loop.armed or self.loop.stopped or (changed and self.loop.shift is None)
+                or self.loop.gate.reason == 'report_gap'):
+            # Never reuse a former target ID after ambiguous motion or a clock break.
+            self.tracker.items.clear()
+            self.objects = []
+            self.opponents_world = []
+            self.opponents_body = []
+            self.status = dict(scene_checked=False, correction_reason=self.loop.gate.reason)
+        elif changed:
+            shift = self.loop.shift
+            for item in self.tracker.items:
+                item['xy'] = shift.point(item['xy'])
+            self.objects = [dict(obj, xy=shift.point(obj['xy'])) for obj in self.objects]
+            self.opponents_world = [shift.point(p) for p in self.opponents_world]
+            self.status.update(pose=self.loop.frame_pose, correction_reason=self.loop.gate.reason)
+        return True
+
     def feed(self, data, newest_sample_ms):
         """Receive raw UART chunks. newest_sample_ms is the calibrated sample time of
         the last complete report in this chunk. Backdate preceding reports from MCU ticks.
-        For independent hardware stamps use loop.report(raw, sample_ms) per report.
+        For independent hardware stamps use self.report(raw, sample_ms) per report.
         """
         frames = self.stream.feed(data)
         if not frames:
@@ -57,7 +80,7 @@ class VehicleLink:
         count = 0
         for b, tick in zip(frames, ticks):
             offset = (ticks[-1]-tick) & 0xffffffff
-            if offset <= 600 and self.loop.report(b, newest_sample_ms-offset):
+            if offset <= 600 and self.report(b, newest_sample_ms-offset):
                 count += 1
         return count
 

@@ -104,7 +104,9 @@ class Perception:
             raise ValueError('scan interval or confidence out of range')
         self.project = project
         self.threshold = confidence
-        self.detector = detector
+        self.detector = None if cv_only else detector
+        self.errors = self.retry_at = 0
+        self.last_fault = ''
         self.note = 'cv_only' if cv_only else ''
         if detector is None and not cv_only:
             self.detector, self.note = load_detector(model, classes=classes, side=size, confidence=confidence)
@@ -123,13 +125,31 @@ class Perception:
         boxes = []
         reason = self.note
         can_see_robot = False
-        if self.detector is not None:
+        if self.detector is not None and self.frame < self.retry_at:
+            reason = 'retry_wait: ' + self.last_fault
+        elif self.detector is not None:
             try:
-                boxes = [b for b in self.detector(img) if b.confidence >= self.threshold]
+                predicted = self.detector(img)
+                for b in predicted:
+                    if (len(b.xyxy) != 4 or not all(map(math.isfinite, b.xyxy))
+                            or not 0 <= b.confidence <= 1
+                            or b.xyxy[2] <= b.xyxy[0] or b.xyxy[3] <= b.xyxy[1]):
+                        raise ValueError('invalid detector box or confidence')
+                    if b.confidence >= self.threshold:
+                        boxes.append(b)
                 backend = self.detector.backend
                 can_see_robot = 'opponent' in self.detector.classes
+                # Empty and low-confidence scenes are not hardware faults.
+                self.errors = self.retry_at = 0
+                self.last_fault = ''
             except Exception as exc:
-                reason = f'inference_error: {type(exc).__name__}: {str(exc)[:180]}'
+                boxes = []
+                self.errors += 1
+                self.last_fault = f'{type(exc).__name__}: {str(exc)[:180]}'
+                reason = 'inference_error: ' + self.last_fault
+                if self.errors >= 3:
+                    # Skip ten frames, then probe again without blocking OpenCV in the meantime.
+                    self.retry_at = self.frame + 11
         chips, self.robots, self.raw_robots, rejected = project_boxes(boxes, self.project, self.valid)
         if not chips and not reason:
             reason = 'no_valid_piece'
@@ -155,6 +175,7 @@ class Perception:
         self.last_count = len(result)
         self.frame += 1
         self.status = dict(backend=backend, yolo_boxes=len(boxes), rejected=rejected,
+                           consecutive_errors=self.errors, retry_after_frames=max(0, self.retry_at-self.frame),
                            cv_scan='full' if full else 'roi', cv_added=fallback,
                            reason=reason or ('partial_miss' if fallback else None),
                            opponent_supported=can_see_robot, opponent_boxes=len(self.raw_robots))

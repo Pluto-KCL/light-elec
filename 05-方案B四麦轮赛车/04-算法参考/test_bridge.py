@@ -45,33 +45,38 @@ def exchange(exe, steps, decide):
     return history
 
 
-def compare(exe, use_walls):
+def compare(exe, use_walls, delay_ms=20, period_ms=40):
     loop = PositionLoop()
     goal = (760, 650, 240)
     injections = []
-    old_truth = None
+    trajectory = []
+    ages = []
+    assert delay_ms >= 20 and delay_ms % 20 == 0 and period_ms >= 20 and period_ms % 20 == 0
 
     def decide(i, report, truth):
-        nonlocal old_truth
+        trajectory.append(truth)
         t = i*20
         assert loop.report(report, t)
-        if not i:
-            packet = command(0, 1)
+        if t < delay_ms:
+            # Bench only: stationary while the first frame is in flight.
+            loop.seq = i
+            packet = command(i, 1)
         else:
-            # One report interval of camera latency. A new frame arrives at 25 Hz.
-            if i % 2:
-                obs = fixed_lines(old_truth) if use_walls else []
-                loop.observe_verified(t-20, obs)
+            exposure = t-delay_ms
+            if exposure % period_ms == 0:
+                obs = fixed_lines(trajectory[exposure//20]) if use_walls else []
+                assert loop.observe_verified(exposure, obs), (i, loop.gate.reason)
             packet = loop.packet(t, goal, permitted=True)
             assert packet[4] & 127 == 2, (i, loop.last)
+            ages.append(loop.last['age_ms'])
+            assert ages[-1] == delay_ms + exposure % period_ms + loop.tx_ms
             if packet[4] & 128:
                 injections.append((t, loop.last['correction']))
-        old_truth = truth
         return packet
 
     final, truth = exchange(exe, 300, decide)[-1]
     assert final['armed'] and final['ms'] == 6000
-    return dict(updates=len(injections), estimate_mm=math.dist(truth[:2], final['pose'][:2]),
+    return dict(updates=len(injections), max_age_ms=max(ages), estimate_mm=math.dist(truth[:2], final['pose'][:2]),
                 target_mm=math.dist(truth[:2], goal[:2]), yaw_mrad=abs(truth[2]*1000-goal[2]))
 
 
@@ -89,6 +94,14 @@ def check(exe):
     assert off['updates'] == 0 and on['updates'] > 0
     assert on['estimate_mm'] < off['estimate_mm'] and on['target_mm'] < off['target_mm']
     assert on['yaw_mrad'] < off['yaw_mrad']
+    for delay in (60, 80):
+        slow_off = compare(exe, False, delay)
+        slow_on = compare(exe, True, delay)
+        print(f'{delay} ms delay, 25 fps:', slow_off, '->', slow_on)
+        assert slow_on['updates'] >= 3
+        assert slow_on['max_age_ms'] == delay+25
+        assert slow_on['estimate_mm'] < slow_off['estimate_mm']
+        assert slow_on['target_mm'] < slow_off['target_mm']
 
 
 if __name__ == '__main__':

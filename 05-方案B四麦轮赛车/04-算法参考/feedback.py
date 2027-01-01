@@ -4,6 +4,7 @@ Input timestamps are calibrated host-monotonic milliseconds, not raw MCU ticks.
 No motor, GPIO or serial I/O here. Send exactly the bytes returned by packet().
 """
 from collections import deque
+from dataclasses import dataclass
 import math
 from statistics import median
 
@@ -12,7 +13,7 @@ import numpy as np
 
 from localize import WALLS, at_time, residual, segments, wall_observations
 from planner import align, world
-from protocol import command, telemetry
+from protocol import command, telemetry, POSE_GAIN
 
 MAX_FRAME_MS = 110    # includes downlink allowance, leaves margin below the MCU's 150 ms limit
 MAX_REPORT_MS = 55
@@ -54,6 +55,29 @@ def transported(delta, old, now, axes):
     ey = dy + s*u + (c-1)*v
     # The coordinate along a single wall is unobservable.
     return (round(ex) if 0 in axes else 0, round(ey) if 1 in axes else 0, round(da*1000))
+
+
+@dataclass(frozen=True)
+class PoseShift:
+    """A confirmed F407 world-coordinate update. The pivot is the pose just before sending.
+
+    The firmware translates the current estimate by gain*(dx,dy) and adds gain*d_yaw.
+    A historical point rotates about that estimate, not about the field origin.
+    """
+    pivot: tuple
+    delta: tuple
+
+    def point(self, xy):
+        x, y, _ = self.pivot
+        dx, dy, da = self.delta
+        u, v = xy[0]-x, xy[1]-y
+        angle = POSE_GAIN * da / 1000
+        c, s = math.cos(angle), math.sin(angle)
+        return x+POSE_GAIN*dx+c*u-s*v, y+POSE_GAIN*dy+s*u+c*v
+
+    def pose(self, p):
+        yaw = math.remainder(p[2]+POSE_GAIN*self.delta[2]/1000, 2*math.pi)
+        return (*self.point(p), yaw)
 
 
 class CorrectionGate:
@@ -166,6 +190,8 @@ class PositionLoop:
         self.poses = deque(maxlen=32)
         self.gate = CorrectionGate()
         self.tick = self.pending = self.last_packet = self.basis_start = None
+        self.pending_shift = self.shift = None
+        self.epoch = 0
         self.seq, self.last_t = 0, -math.inf
         self.frame_t = self.frame_pose = None
         self.armed = self.stopped = False
@@ -176,6 +202,23 @@ class PositionLoop:
         self.frame_t = self.frame_pose = None
         self.tokens = []
         self.gate.reset(why)
+
+    def _acknowledge(self, seq, sample_ms):
+        # A later echo could mean the correction itself was lost. Do not infer its
+        # effect from a newer sequence number. A clock gap also breaks continuity.
+        self.epoch += 1
+        self.shift = self.pending_shift if self.poses and seq == self.pending else None
+        if self.shift is not None:
+            # Interpolate ONLY after both endpoints have the same coordinate basis.
+            self.poses = deque(((t, self.shift.pose(p)) for t, p in self.poses),
+                               maxlen=self.poses.maxlen)
+            if self.frame_pose is not None:
+                self.frame_pose = self.shift.pose(self.frame_pose)
+        else:
+            self.poses.clear()
+        self.pending = self.pending_shift = None
+        self.basis_start = sample_ms
+        self.gate.reset('acknowledged' if self.shift else 'uncertain_ack')
 
     def report(self, raw, sample_ms):
         r = telemetry(raw)
@@ -193,18 +236,14 @@ class PositionLoop:
         self.tick = r['ms']
         if not r['armed'] or self.armed != r['armed']:
             self.poses.clear()
-            self.pending = self.basis_start = None
+            self.pending = self.pending_shift = self.basis_start = None
             self._invalidate('arm_change')
             if self.armed:
                 self.stopped = True
             self.seq = r['seq']
         self.armed = r['armed']
         if self.pending is not None and ((r['seq']-self.pending) & 0xffff) < 0x8000:
-            # The correction changes the coordinate basis. Never interpolate across that jump.
-            self.poses.clear()
-            self.pending = None
-            self.basis_start = sample_ms
-            self.gate.reset('acknowledged')
+            self._acknowledge(r['seq'], sample_ms)
         self.poses.append((sample_ms, r['pose']))
         return True
 
@@ -218,18 +257,23 @@ class PositionLoop:
         """Alternative for replay or pre-associated fixed landmarks, never arbitrary Hough lines."""
         if not math.isfinite(exposure_ms) or exposure_ms <= self.last_t:
             return False
-        self.last_t = exposure_ms
-        if self.basis_start is not None and exposure_ms < self.basis_start:
-            # Already exposed before the ACK. Never refresh age from a discarded image.
-            self.gate.reset('pre_ack_frame')
+        pre_ack = self.basis_start is not None and exposure_ms < self.basis_start
+        if pre_ack and self.shift is None:
+            self.gate.reset('uncertain_ack')
             return False
         pose = at_time(list(self.poses), exposure_ms)
         if not self.armed or self.stopped or pose is None:
             self._invalidate('no_exposure_pose')
             return False
-        self.basis_start = None
+        self.last_t = exposure_ms
         self.frame_t, self.frame_pose = exposure_ms, pose
         self.tokens = list(tokens)
+        if pre_ack:
+            # A distinct, timestamped image remains useful for tracking. Its wall
+            # observations must not seed a second correction in the same epoch.
+            self.gate.reset('tracking_only')
+            return True
+        self.basis_start = None
         if self.pending is None:
             self.gate.observe(exposure_ms, pose, observations)
         else:
@@ -270,7 +314,7 @@ class PositionLoop:
             team, expected = approach
             mode, corr = 1, None
             xyz = local_approach(self.tokens, team, expected, self.frame_pose, latest, target[2]*.001)
-            if self.basis_start is not None:
+            if self.basis_start is not None or self.pending is not None:
                 xyz = (0, 0, 0)
             self.gate.reset('local_servo')
         raw = command(self.seq, mode, xyz, age, corr)
@@ -279,5 +323,6 @@ class PositionLoop:
                          reason=self.gate.reason, correction=corr)
         if corr is not None:
             self.pending = self.seq
+            self.pending_shift = PoseShift(latest, corr)
             self.gate.reset('await_feedback')
         return raw

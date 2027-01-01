@@ -1,4 +1,4 @@
-# 方案 B V3 · YOLO、OpenCV 与位置纠偏
+# 方案 B V3.1 · YOLO、OpenCV 与位置纠偏
 
 这次只改视觉和控制链路。沿用 RDK X5、锁定的 IMX219 云台、STM32F407VET6、编码器与陀螺仪。V2 的串口格式、机械尺寸、轮速 PI 和位置环增益保持不变。
 
@@ -29,7 +29,7 @@ python -B -m unittest -v test_feedback
 
 [rdk_camera.py](rdk_camera.py) 保留 `Pipeline(calib, team, max_labels).infer(img)` 的返回格式。检测结果附加 `source`、`refined`、`confidence`、`label_source`。运行时查看 `pipe.vision.status`，对手车接地点在 `pipe.vision.robots`。单独用 [vision.py](vision.py) 仍可调试传统检测。
 
-自动查找顺序为 `models/chess.bin`、`models/chess.onnx`、OpenCV。使用 `--model` 时只尝试指定的模型，失败就降级并报告原因。每次更换模型后重新启动。输入为未去畸变的 BGR 图，模型框应标在棋子顶面，避免把侧壁和阴影算入中心。
+自动查找顺序为 `models/chess.bin`、`models/chess.onnx`、OpenCV。使用 `--model` 时只尝试指定的模型，失败就降级并报告原因。每次更换模型后重新启动。连续推理报错 3 次就先跑 10 帧 OpenCV 再自动尝试 YOLO。`consecutive_errors` 和 `retry_after_frames` 分别显示连续故障数和剩余等待帧。空场或低置信度不触发故障等待。输入为未去畸变的 BGR 图，模型框应标在棋子顶面，避免把侧壁和阴影算入中心。
 
 ```sh
 # 电脑实拍回放，两类模型。若 ONNX 自带匹配的类别名可省去 --classes
@@ -59,7 +59,11 @@ python -B rdk_camera.py --calib demo_wall.json --image fixtures/sample_frame.png
 
 每条线沿法向两侧各检查 16 和 36 mm 两个位置。16 个横截面至少 13 个符合颜色条件。误差按“观测推算的本车位姿减里程计位姿”计算。单墙只修正法向和航向，双墙可同时修正两个平移分量。三帧需为同一组墙，间隔不超过 90 ms，平移残差不超过 90 mm、航向不超过 0.10 rad，相邻波动不超过 14 mm 和 0.020 rad。中位数残差同时小于 2 mm 和 0.003 rad 时跳过。均为初始门限，后续应按留出数据整定。
 
-[feedback.py](feedback.py) 用曝光前后 60 ms 以内的位姿样本插值，航向跨 ±π 走短弧。将曝光后已走过的位移按残余航向差旋转，平移只保留可观测方向。角度到封包时才乘 1000。X5 每个修正只置位一次。F407 在 [motion.c](motion.c) 的 `receive` 中按原来的 0.30 比例更新位姿，目标点保持不动。回传确认后清理旧坐标系的插值历史，不跨校正跳变做插值。
+[feedback.py](feedback.py) 用曝光前后 60 ms 以内的位姿样本插值，航向跨 ±π 走短弧。将曝光后已走过的位移按残余航向差旋转，平移只保留可观测方向。角度到封包时才乘 1000。X5 每个修正只置位一次。F407 在 [motion.c](motion.c) 的 `receive` 中按原来的 0.30 比例更新位姿，目标点保持不动。回传按序号分两种情况处理。
+
+- **收到修正包的准确序号**　X5 把修正前的位姿样本和跟踪点统一换算到新坐标系，再插值。只改变主机历史记录，F407 只执行原来那次修正。旧点绕发包前最近的回传位置转动，平移与角度均乘 0.30。这个转动中心是对实际收包位置的近似，传输延迟过大时要重新测量。若改变 [motion.h](motion.h) 的 `POSE_GAIN`，必须同步改 [protocol.py](protocol.py)。
+- **回传序号跳过修正包**　无法确认这一包是否执行。清掉不确定的位姿和目标锁定，等待新回传与新帧，不猜测修正量。
+- 收到正确回传后，曝光早于回传、处理完成晚于回传的新图只更新跟踪与实际图龄，不参与第二次纠偏，也不允许立即贴近目标。重复时间戳不续期。位置环原有平移死区为 12 mm，航向死区为 0.025 rad，这两项没有经过实车整定。
 
 **局部对齐**　由任务层选择已确认的己方 `uid`。近场使用 `points17` 上精修的圆心，把曝光后的车身运动扣掉，再调用 `planner.align`。只有纵向 150–340 mm、横偏小于 10 mm、航向误差小于 0.07 rad 时才允许前进，对准的目标中心距车体原点 168.5 mm。丢锁、颜色冲突、多子歧义或未精修时只给零速度。零速度会按原控制斜坡减速，紧急停止用模式 0 和硬件禁能。该阶段不会把可能移动的棋子用于世界坐标校正。
 
@@ -71,27 +75,41 @@ python -B rdk_camera.py --calib demo_wall.json --image fixtures/sample_frame.png
 import json
 from pathlib import Path
 from rdk_camera import Pipeline
-from vehicle_link import VehicleLink, process_frame
+from vehicle_link import VehicleLink
+from vision_worker import VisionWorker
 
 cfg = json.loads(Path("car_wall.json").read_text(encoding="utf-8-sig"))
 pipe = Pipeline(cfg, team="red", classes=("red_piece", "white_piece", "opponent"))
 profile = cfg.get("wall_profile")
 link = VehicleLink("red", profile, tx_ms=measured_tx_budget_ms)
 
-# 视觉线程，每帧只交付一个完整结果，队列只保留最新帧
-result = process_frame(pipe, bgr, exposure_ms, walls=bool(profile))
+# 初始化一次。只让这一个视觉线程使用 pipe
+worker = VisionWorker(pipe, walls=bool(profile))
+
+# 相机回调，每帧二选一
+worker.submit(bgr, exposure_ms)
+# worker.submit_read(read_ns, bgr, camera_delay_ms=measured_camera_delay_ms)
 
 # 控制线程，收到一段上行数据时
 link.feed(uart_bytes, newest_report_sample_ms)
-# 收到最新视觉帧时，若还缺曝光之后的回传，可等下一包再试
-accepted = link.accept(result, now_ms)
+# 每个控制周期取一次最新结果。重复帧或位姿尚不完整时 accept 会返回 False
+result = worker.latest()
+if result is not None:
+    accepted = link.accept(result, now_ms)
 
 # 同一控制线程约每 20 ms 调用，现有 UART 发送端再写出这 21 字节
 raw = link.packet(send_time_ms, target_mm_mm_mrad, permitted=safety_ok,
                   approach_uid=locked_uid_or_none)
 ```
 
+- [VisionWorker](vision_worker.py) 为每帧复制相机缓存，只保留一个待处理帧。查看 `result.state["dropped"]` 和 `result.state["processing_ms"]` 可以判断是否积压。后者只计算程序处理时间。上电预热时可调用 `worker.wait_ready()`，控制周期中只调用非阻塞的 `worker.latest()`。出现工作线程异常时，应用应立即禁能并停车。退出时在 `finally` 里调用 `worker.close()`。实车授权前要确认已拿到新图和时间匹配的回传。
 - `exposure_ms`、`newest_report_sample_ms`、`now_ms` 和 `send_time_ms` 共用 X5 单调毫秒。优先使用已同步的曝光时间戳。只能获得 `read_ns` 时先实测相机管线延迟与抖动，再用 `read_ns / 1e6 - 实测延迟毫秒`。无法可靠同步时停用运动中的视觉纠偏。回传使用最新完整包的 MCU 采样时刻换算到 X5 时轴，不能混用 MCU 开机时间与主机时间。
 - 初次就绪后才按本地流程授权。保证首帧在 F407 的 120 ms 看门狗内到达。不要将图像推理放进定时发送函数。回传超过 55 ms 未更新，或图像年龄加发送裕量超过 110 ms，封包切换到锁存停车。一次校正后需收到回传再积累观测，重复心跳不能重置图像年龄。未授权、失联或超过时限后须按本地流程重新授权并重新创建 `VehicleLink`。
 - `link.objects` 是同场跟踪目标，`link.opponents_world` 是估算的对手接地点。只在任务层已确认可行、场景可见、车身与推板扫掠安全、硬件联锁满足时传入布尔值 `permitted=True`。示例不会替你判断安全。进场用 `approach_uid=None`，近场用当前选中且持续确认的己方 ID。控制模式和本次校正原因见 `link.loop.last`。
 - [V2 线协议与 F407 接入](运行与接入.md) 继续有效。用同一个发送方维护序号，禁止另一个心跳线程重复封装带修正的旧帧。当前交付不包含串口设备名、板级 DMA、真实时钟标定、场地颜色或自动发车配置。
+
+## 5　上车前先测时间预算
+
+在独立进程运行 [C 内核对照测试](test_bridge.py)。每 20 ms 交换一次真实协议报文，相机按 25 fps 模拟。设置 20、60 和 80 ms 三种延迟，脚本分别比较开、关位置修正。运行命令见 [运行与接入](运行与接入.md)。
+
+每次发包的图龄取“当前主机时刻 − 该图曝光时刻 + 下行裕量”，向上取整。以 5 ms 下行裕量为例，在上面的固定时间安排中，三组最大图龄为 45、85、105 ms。80 ms 延迟只剩 5 ms 余量，不宜据此断定真机一定可靠。若每 60 ms 才出图且处理延迟达 80 ms，第 120 ms 的图龄为 125 ms，会触发保护。实车应统计曝光到发包的分布、最坏图龄、连续丢帧和制动距离。
