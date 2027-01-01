@@ -35,10 +35,20 @@ class Pipeline:
         self.project=Projector(calib)
         self.vision=Perception(self.project,**options)
         self.bank={}
-        with np.load(path,allow_pickle=False) as data:
-            for color in ('red','white'):
-                sel=data['team']==color
-                self.bank[color]={k:data[k][sel] for k in data.files}
+        if path.is_file():
+            with np.load(path,allow_pickle=False) as f:
+                data=dict(f)
+            self.bank_source='local'
+        elif calib.get('synthetic') is True:
+            # Never use the four in-frame test templates for camera input.
+            from demo_fixture import sample_bank
+            data=sample_bank()
+            self.bank_source='synthetic-fixture-only'
+        else:
+            raise FileNotFoundError('Missing glyphs.npz. Build the local bank with recognize.py --build before camera use.')
+        for color in ('red','white'):
+            sel=data['team']==color
+            self.bank[color]={k:data[k][sel] for k in data}
     def infer(self,img):
         bird=self.project.warp(img);det=self.vision.process(img,bird)
         for token in det:
@@ -119,6 +129,7 @@ if __name__=='__main__':
                              residual_mm_mm_mrad=None if d is None else [round(d[0],2),round(d[1],2),round(1000*d[2],2)])
             print(json.dumps(dict(read_ns=stamp,processing_ms=round((time.monotonic_ns()-stamp)/1e6,2),tokens=det,
                                   vision=pipe.vision.status if pipe else None,
+                                  glyph_bank=pipe.bank_source if pipe else None,
                                   opponents_body=pipe.vision.robots if pipe else [],
                                   scene_checked=False,synthetic=bool(cfg.get("synthetic")),pose_preview=preview),ensure_ascii=False))
             if j>=a.count:break

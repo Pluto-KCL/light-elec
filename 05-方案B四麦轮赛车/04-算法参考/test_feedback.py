@@ -120,6 +120,21 @@ class Fake(StubDetector):
 
 
 class Detections(unittest.TestCase):
+    def test_public_fixture_fallback_is_offline_only(self):
+        from unittest.mock import patch
+        import tempfile
+        cfg, image = fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / 'absent.npz'
+            with patch('rdk_camera.path', missing):
+                pipe = Pipeline(cfg, cv_only=True)
+                self.assertEqual(pipe.bank_source, 'synthetic-fixture-only')
+                self.assertEqual([t['label'] for t in pipe.infer(image)], ['帅', '卒', '马', '兵'])
+                for flag in [False, None, 'true', 1]:
+                    with self.assertRaises(FileNotFoundError):
+                        Pipeline(dict(cfg, synthetic=flag), cv_only=True)
+                self.assertFalse(missing.exists())
+
     @classmethod
     def setUpClass(cls):
         cls.cfg, cls.image = fixture()

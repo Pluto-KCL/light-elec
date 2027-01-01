@@ -1,0 +1,5 @@
+# Desktop simulation and offline tests. Use a dedicated virtual environment.
+-r 05-方案B四麦轮赛车/04-算法参考/sim6/requirements.txt
+numpy>=1.26,<3
+opencv-python-headless>=4.10,<6
+openpyxl>=3.1,<4
