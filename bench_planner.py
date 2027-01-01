@@ -1,6 +1,7 @@
 """方案 B 离线性能对照，运行 python -B bench_planner.py --n 50 --check 40。
 固定 32 枚棋子，分别模拟直达、绕一辆对手车、密堆和封路。
-在相同单子场景比较 V3.1 搜索策略和 V4，另计近场 0.5 s 动作预测。
+在相同单子场景比较 V3.1、V4.0 原路径和 V4.1 简化路径，另计近场 0.5 s 动作预测。
+用 --shortcuts-only --n 100 单独比较固定准备点的 A* 路径。
 不统计视觉、串口、操作系统调度或车辆反应时间。须在目标板复测。
 """
 import argparse
@@ -15,7 +16,7 @@ from pathlib import Path
 
 base=Path(__file__).resolve().parent
 source=base if (base/'planner.py').is_file() else base/'05-方案B四麦轮赛车'/'04-算法参考'
-if not (source/'planner.py').is_file():raise SystemExit('请将本文件与V4 的 planner.py 和 push_model.py 放在同一目录。')
+if not (source/'planner.py').is_file():raise SystemExit('请将本文件与 V4.1 的 planner.py 和 push_model.py 放在同一目录。')
 sys.path.insert(0,str(source))
 import planner as p
 from push_model import local_step, Slip
@@ -49,20 +50,79 @@ def common_fields(plan):
 def compare(name, tokens, obs, n):
     args = ('red', (1050, 0), tokens, 110, obs)
     ref = p.choose(*args, yaw=pi, baseline=True)
-    times = [[], []]
+    short_ref = exhaustive((*args, False, False, pi))
+    times = [[], [], []]
     for j in range(-4, n):
-        for k in (j % 2, 1-j % 2):
+        for k in (j % 3, (j+1) % 3, (j+2) % 3):
             t = perf_counter()
-            out = p.choose(*args, yaw=pi, baseline=(k == 0))
+            out = p.choose(*args, yaw=pi, baseline=(k == 0), simplify=(k == 2))
             elapsed = 1000*(perf_counter()-t)
-            if common_fields(out) != ref:
+            if k < 2 and common_fields(out) != ref:
                 raise AssertionError((name, j, out, ref))
+            if k == 2 and out != short_ref:
+                raise AssertionError((name, j, out, short_ref))
             if j >= 0:
                 times[k].append(elapsed)
     opts = p.candidates(*args[:4], opponents=obs)
-    print(name, 'candidates', len(opts), 'path vertices', len(ref['path']) if ref else 'none')
-    for label, values in zip(['V3.1', 'V4'], times):
+    print(name, 'candidates', len(opts), 'vertices raw/simplified',
+          len(ref['path']) if ref else 'none', len(short_ref['path']) if short_ref else 'none')
+    for label, values in zip(['V3.1', 'V4.0', 'V4.1'], times):
         describe(label, values)
+
+
+def path_stats(path, blocks):
+    edges = list(zip(path, path[1:]))
+    headings = [math.atan2(b[1]-a[1], b[0]-a[0]) for a,b in edges if a != b]
+    bends = sum(abs(math.remainder(a-b, 2*pi)) > 1e-6 for a,b in zip(headings, headings[1:]))
+    # Minimum free distance to any inflated disc, excluding the field boundary.
+    gap = min(p.distance_to_segment((x,y), a, b)-205-r for a,b in edges for x,y,r in blocks)
+    if gap <= 0 or not all(p.legal(q, 205) for q in path):
+        raise AssertionError(('collision', path, gap))
+    return sum(dist(a,b) for a,b in edges), len(path), bends, gap
+
+
+def shortcuts(n):
+    """Paired tests of one A* leg, keeping the target and the selection policy fixed."""
+    _, chips, fixed = layout()[1]
+    stage = p.route(chips[0]['xy'], (-1280, 0))['stage']
+    discs = [(*q['xy'], 34) for q in chips]
+    def pair(start, obs, k):
+        blocks = obs + discs
+        legs = [None, None]
+        for mode in (k % 2, 1-k % 2):
+            t = perf_counter()
+            path = p.astar(start, stage, blocks, simplify=bool(mode))
+            elapsed = 1000*(perf_counter()-t)
+            if path is not None:
+                if (path[0], path[-1]) != (start, stage):
+                    raise AssertionError(('endpoint', k))
+                legs[mode] = (*path_stats(path, blocks), elapsed)
+        raw, short = legs
+        if bool(raw) != bool(short) or (raw and (short[0] > raw[0]+1e-8 or short[1] > raw[1])):
+            raise AssertionError(('invalid shortcut', k, legs))
+        return legs
+    print('Fixed one_car to', stage, '(length mm, vertices, bends, obstacle gap mm)')
+    labels = ('V4.0 raw', 'V4.1 simplified')
+    for label, row in zip(labels, pair((1050, 0), fixed, 0)):
+        print(' ', label, *(round(x, 3) for x in row[:4]))
+    rng = random.Random(20261228)
+    runs = []
+    for k in range(n):
+        start = (rng.randint(1030, 1160), rng.randint(-150, 150))
+        obs = [(rng.randint(505, 580), rng.randint(-175, 175), 205)]
+        result = pair(start, obs, k)
+        if result[0]:
+            runs.append(result)
+    if not runs:
+        raise AssertionError('no paired paths')
+    saved = statistics.mean(100*(1-b[0]/a[0]) for a,b in runs)
+    print(f'Paired travel: {len(runs)}/{n} feasible, mean length reduction {saved:.2f}%')
+    for mode, label in enumerate(labels):
+        lengths, sizes, bends, gaps, times = zip(*(r[mode] for r in runs))
+        print(f'  {label} medians: length {statistics.median(lengths):.2f} mm, '
+              f'vertices {statistics.median(sizes):g}, bends {statistics.median(bends):g}, '
+              f'obstacle gap {statistics.median(gaps):.3f} mm (minimum {min(gaps):.4f} mm)')
+        describe(label + ' per leg', times)
 
 
 def local(n):
@@ -81,14 +141,14 @@ def local(n):
     describe('V4 local rollout', times)
 
 
-def exhaustive(args):
+def exhaustive(args, *, simplify=True):
     """No candidate cutoff, pruning or collision cache. Single pieces only."""
     team, start, chips, seconds, opponents, golden, pair, yaw = args
     blocks = list(opponents) + [(*c['xy'], 34) for c in chips]
     candidates = p.candidates(team, start, chips, seconds, golden, opponents, pair)
     best = None
     for opt in candidates:
-        path = p._Roadmap(blocks, cache=False).path(start, opt['stage'])
+        path = p._Roadmap(blocks, cache=False).path(start, opt['stage'], simplify=simplify)
         if not path:
             continue
         length = sum(dist(a,b) for a,b in zip(path, path[1:]))
@@ -112,7 +172,9 @@ def check_random(n):
             if min(dist(ex[:2],u) for u in xy)>ex[2]+34:break
         pose=(rng.randint(1071,1210),rng.randint(-140,140))
         args=('red',pose,case(xy),110,[ex] if i%3 else [],False,False,pi)
-        prior = p.choose(*args, baseline=True)
+        prior = p.choose(*args, simplify=False)
+        if prior != exhaustive(args, simplify=False):
+            raise AssertionError(('V4.0 exhaustive mismatch', i))
         out = p.choose(*args)
         if out != exhaustive(args):
             raise AssertionError(('exhaustive mismatch', i))
@@ -122,14 +184,18 @@ def check_random(n):
         recovered += int(out is not None and prior is None)
         improved += int(bool(prior and out['value'] > prior['value']+1e-12))
     print(f'Seeded layouts: {n}/{n} match exhaustive, {wins} feasible, '
-          f'{recovered} recovered after top 5, {improved} higher value')
+          f'{recovered} newly feasible, {improved} higher value vs V4.0')
+
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--n',type=int,default=100)
     ap.add_argument('--check',type=int,default=40)
+    ap.add_argument('--shortcuts-only', action='store_true')
     args=ap.parse_args()
     if args.n<=0 or args.check<0:ap.error('n>0, check>=0')
     print(platform.processor(),platform.python_version(),args.n,'runs per case')
+    shortcuts(args.n)
+    if args.shortcuts_only:sys.exit(0)
     for a in layout():compare(*a,args.n)
     local(args.n)
     if args.check:check_random(args.check)

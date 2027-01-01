@@ -99,6 +99,96 @@ class GlobalTests(unittest.TestCase):
             planner.astar((0, 0), (800, 0), [], step=math.nan)
 
 
+class ShortcutTests(unittest.TestCase):
+    def test_farthest_visible_and_non_monotone(self):
+        grid = planner._Roadmap([(480, 0, 34)])
+        path = [(0, 0), (0, 300), (700, 300), (900, 720), (1050, 0)]
+        original = path[:]
+        self.assertTrue(all(grid.clear(a, b) for a, b in zip(path, path[1:])))
+        self.assertFalse(grid.clear(path[0], path[2]))
+        self.assertTrue(grid.clear(path[0], path[3]))
+        self.assertEqual(grid._shortcut(path), [path[0], path[3], path[-1]])
+        self.assertEqual(path, original)
+
+    def test_tangent_endpoints_and_barrier(self):
+        start, goal = (-1120.25, 0), (1000.5, 0)
+        for mode in (False, True):
+            def solve(blocks, end=goal):
+                return planner.astar(start, end, blocks, simplify=mode)
+            self.assertEqual(solve([]), [start, goal])
+            self.assertEqual(solve([], start), [start, start])
+            self.assertIsNone(solve([], (1295, 0)))
+            self.assertIsNone(solve([(*start, 34)]))
+            self.assertIsNone(solve([(*goal, 34)]))
+            self.assertIsNone(solve([(0, y, 34) for y in range(-900, 1000, 180)]))
+            tangent = solve([(370, 239, 34)])
+            self.assertGreater(len(tangent), 2)
+            for a, b in zip(tangent, tangent[1:]):
+                self.assertGreater(planner.distance_to_segment((370, 239), a, b), 239)
+            self.assertEqual(solve([(370, 239.01, 34)]), [start, goal])
+
+    def test_random_subsequence_and_clearance(self):
+        rng = random.Random(411)
+        detours = 0
+        for i in range(100):
+            start, goal = (-1110.5, rng.randint(-470, 470)), (1080.25, rng.randint(-470, 470))
+            obstacles = [(rng.randint(-710, 710), rng.randint(-680, 680),
+                          rng.choice((34, 100, 205))) for _ in range(6)]
+            step, radius = ((50, 205), (65, 190))[i % 2]
+            args = start, goal, obstacles, step, radius
+            raw = planner.astar(*args, simplify=False)
+            short = planner.astar(*args)
+            if raw is None:
+                self.assertIsNone(short)
+                continue
+            detours += len(raw) > 2
+            self.assertEqual((short[0], short[-1]), (start, goal))
+            self.assertLessEqual(sum(map(math.dist, short, short[1:])),
+                                 sum(map(math.dist, raw, raw[1:])) + 1e-8)
+            original = iter(raw)
+            self.assertTrue(all(v in original for v in short))
+            for a, b in zip(short, short[1:]):
+                # Check every obstacle without the roadmap or its locality cache.
+                self.assertTrue(planner.legal(a, radius) and planner.legal(b, radius))
+                for x, y, r in obstacles:
+                    self.assertGreater(planner.distance_to_segment((x, y), a, b), radius+r)
+        self.assertGreater(detours, 20)
+
+    def test_stage_geometry_eta_and_budget(self):
+        chips = [token(-200, team='red', points=10)]
+        def plan(seconds=110, **options):
+            return planner.choose('red', (1050, 0), chips, seconds, [(540, 0, 205)],
+                                  yaw=math.pi, **options)
+        raw, short = plan(simplify=False), plan()
+        self.assertEqual(plan(baseline=True)['path'], raw['path'])
+        for k in ('indices', 'stage', 'contact', 'goal', 'finish', 'exit', 'yaw', 'merit'):
+            self.assertEqual(raw[k], short[k])
+        self.assertEqual(short['path'][-1], (48.5, 0.))
+        self.assertLess(len(short['path']), len(raw['path']))
+        self.assertGreater(len(short['path']), 2)
+        walk = sum(map(math.dist, short['path'], short['path'][1:]))
+        self.assertAlmostEqual(short['eta'], walk/300 + short['distance']/160 + 2.)
+        self.assertLess(short['eta'], raw['eta'])
+        self.assertAlmostEqual(short['value'], short['merit']/short['eta'])
+        limit = (short['eta']+raw['eta'])/2
+        self.assertEqual(plan(limit), short)
+        self.assertIsNone(plan(limit, simplify=False))
+
+    def test_replay_switch_with_and_without_prediction(self):
+        fixture = Path(__file__).parent / 'fixtures' / 'detour_red.jsonl'
+        lines = fixture.read_text(encoding='utf-8').splitlines()
+        for predict in (False, True):
+            def run(**options):
+                return next(replay(lines, 'red', predict=predict, **options))
+            raw, short = run(simplify=False), run()
+            self.assertLess(len(short['suggestion']['path']), len(raw['suggestion']['path']))
+            if predict:
+                self.assertEqual(short['phase'], 'travel')
+                self.assertEqual(short['command'], ZERO)
+            else:
+                self.assertEqual(run(baseline=True)['suggestion']['path'], raw['suggestion']['path'])
+
+
 class ModelTests(unittest.TestCase):
     def test_slew_and_slip(self):
         q, v = advance(ZERO, ZERO, (150, -30, 420), Slip())

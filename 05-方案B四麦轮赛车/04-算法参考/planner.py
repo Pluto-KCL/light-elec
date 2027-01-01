@@ -1,4 +1,4 @@
-"""V4 advisory planning. World mm (red goal -X), yaw rad CCW. No actuator/serial writes."""
+"""V4.1 advisory planning. World mm (red goal -X), yaw rad CCW. No actuator/serial writes."""
 from math import hypot,cos,sin,atan2,dist,pi,remainder,isfinite
 from heapq import heappush, heappop
 
@@ -64,7 +64,23 @@ class _Roadmap:
             self.edges[a, b] = ok
         return ok
 
-    def path(self, start, goal):
+    def _shortcut(self, path):
+        """Keep the farthest visible waypoint of an already validated A* path."""
+        if len(path) <= 2:
+            return path
+        result = [path[0]]
+        i = 0
+        while i < len(path) - 1:
+            j = len(path) - 1
+            # Visibility need not be monotone along a detour. Check the full
+            # segment for every skip. The original adjacent edge is known clear.
+            while j > i + 1 and not self.clear(path[i], path[j]):
+                j -= 1
+            result.append(path[j])
+            i = j
+        return result
+
+    def path(self, start, goal, *, simplify=True):
         start, goal = tuple(start), tuple(goal)
         if not self.clear(start, start) or not self.clear(goal, goal):
             return None
@@ -89,7 +105,8 @@ class _Roadmap:
                 while p is not None:
                     path.append(p)
                     p = prev[p]
-                return path[::-1]
+                path.reverse()
+                return self._shortcut(path) if simplify else path
             for dx, dy in ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)):
                 b = p[0]+dx*step, p[1]+dy*step
                 v = g+step*hypot(dx, dy)
@@ -102,9 +119,9 @@ class _Roadmap:
         return None
 
 
-def astar(start, goal, blocks, step=50, radius=205):
-    """Plan between two world points. Each obstacle is (x, y, radius), in mm."""
-    return _Roadmap(blocks, step, radius).path(start, goal)
+def astar(start, goal, blocks, step=50, radius=205, *, simplify=True):
+    """Plan in mm against (x, y, radius) obstacles. Use simplify=False for raw A*."""
+    return _Roadmap(blocks, step, radius).path(start, goal, simplify=simplify)
 
 
 def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pair=False, *, baseline=False):
@@ -171,8 +188,8 @@ def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pai
 
 
 def choose(team, pos, tokens, seconds, opponents=(), golden=False, allow_pair=False, yaw=None,
-           *, baseline=False):
-    """V3.1 baseline is available for offline comparison on exactly the same input."""
+           *, baseline=False, simplify=True):
+    """Use simplify=False for V4.0 paths. The V3.1 baseline always keeps raw paths."""
     if yaw is not None and not isfinite(yaw):
         raise ValueError('invalid heading')
     opponents = tuple(opponents)
@@ -190,7 +207,8 @@ def choose(team, pos, tokens, seconds, opponents=(), golden=False, allow_pair=Fa
         lower = opt['eta'] + turn
         if not baseline and (lower > seconds or (best and opt['merit']/lower < best['value']-1e-12)):
             continue
-        path = grid.path(pos, opt['stage'])
+        # Only simplify travel to the staging point, before scoring its ETA.
+        path = grid.path(pos, opt['stage'], simplify=simplify and not baseline)
         if not path:
             continue
         walk = sum(dist(a, b) for a,b in zip(path, path[1:]))

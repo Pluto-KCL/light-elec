@@ -27,11 +27,12 @@ class PushPlanner:
     """One instance per round. A lock contains stable IDs and fixed goal geometry,
     never coordinates predicted in place of an observation.
     """
-    def __init__(self, team, *, golden=False, pair=False, slip=Slip()):
+    def __init__(self, team, *, golden=False, pair=False, slip=Slip(), simplify=True):
         if team not in ('red', 'white'):
             raise ValueError('team')
         self.team, self.golden = team, golden
         self.pair, self.slip = pair and not golden, slip
+        self.simplify = simplify
         self.lock = None
         self.last = self.epoch = self.last_now = None
         self.reference = None
@@ -87,7 +88,7 @@ class PushPlanner:
         if self.lock is None:
             # Expensive path planning belongs off the 20 ms heartbeat thread.
             plan = choose(self.team, pose[:2], tracks, seconds, [b[:3] for b in opponents],
-                          self.golden, self.pair, pose[2])
+                          self.golden, self.pair, pose[2], simplify=self.simplify)
             if not plan:
                 return _hold('no_path')
             selected = [tracks[i] for i in plan['indices']]
