@@ -1,0 +1,46 @@
+{
+  "wheel_diameter_mm": 65,
+  "wheel_width_mm": 32,
+  "wheelbase_mm": 160,
+  "track_mm": 210,
+  "motor_body_mm": 67,
+  "motor_diameter_mm": 25,
+  "camera_xyz_mm": [
+    -45,
+    0,
+    230
+  ],
+  "pitch_down_deg": 31,
+  "diagonal_fov_deg": 77,
+  "image_wh": [
+    1632,
+    1232
+  ],
+  "cpr": [
+    null,
+    null,
+    null,
+    null
+  ],
+  "motor_sign": [
+    null,
+    null,
+    null,
+    null
+  ],
+  "encoder_sign": [
+    null,
+    null,
+    null,
+    null
+  ],
+  "free_rpm": [
+    null,
+    null,
+    null,
+    null
+  ],
+  "loaded_rpm_min": null,
+  "side_scale": 1,
+  "actual_verified": false
+}

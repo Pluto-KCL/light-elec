@@ -1,16 +1,11 @@
 """Offline, no serial writes. Coordinates x forward, y left, mm, origin at wheel rectangle center."""
-import argparse, binascii, json, math, struct
+import argparse, json, math
 from pathlib import Path
 import cv2 as cv
 import numpy as np
 
 W,H=1200,1100
-def packet(seq,x,y,w,enable=True):
-    # mm/s, mm/s, mrad/s. Match motion.c
-    if not (abs(x)<=600 and abs(y)<=600 and abs(w)<=2100):
-        raise ValueError("velocity out of range")
-    b=struct.pack("<2BHhhhB",165,90,seq&65535,round(x),round(y),round(w),int(enable))
-    return b+struct.pack("<H",binascii.crc_hqx(b,65535))
+from protocol import command
 
 def homography(points):
     # each row is u,v in undistorted image and measured x,y in body frame
@@ -35,30 +30,58 @@ def team(crop):
     return 'red' if red>white else 'white'
 
 def detect(bev):
-    # Intended for isolated tokens. Reject clipped / badly merged components.
+    """1 px/mm top plane. Separate touching disks by local inscribed-circle peaks.
+    Ambiguous or clipped disks are rejected. Input must exclude the robot itself."""
+    if bev.shape!=(H,W,3):raise ValueError("bad BEV size")
     gray=cv.cvtColor(bev,cv.COLOR_BGR2GRAY)
     dark=cv.inRange(gray,0,86)
     contours=cv.findContours(dark,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)[-2]
     result=[]
+    yy,xx=np.ogrid[-36:37,-36:37]
+    rho=np.hypot(xx,yy)
     for c in contours:
-        (cx,cy),r=cv.minEnclosingCircle(c)
-        if not 27<=r<=40 or cv.contourArea(c)<.69*math.pi*r*r: continue
-        u,v=round(cx),round(cy)
-        if not (36<=u<W-36 and 36<=v<H-36):continue
-        crop=bev[v-36:v+37,u-36:u+37]
-        result.append(dict(x_mm=H-v,y_mm=W//2-u,team=team(crop),diameter_mm=round(r*2,1)))
+        x,y,w,h=cv.boundingRect(c)
+        if w<54 or h<54 or cv.contourArea(c)<1800:continue
+        mask=np.zeros((h+4,w+4),np.uint8)
+        cv.drawContours(mask,[c],-1,255,-1,offset=(2-x,2-y))
+        dt=cv.distanceTransform(mask,cv.DIST_L2,5)
+        mx=cv.dilate(dt,np.ones((29,29),np.uint8))
+        ys,xs=np.where((dt>=27)&(dt<=39)&(dt==mx))
+        peaks=sorted(zip(dt[ys,xs],xs,ys),reverse=True)
+        for r,px,py in peaks[:128]:
+            u,v=int(px+x-2),int(py+y-2)
+            if not (36<=u<W-36 and 36<=v<H-36):continue
+            if any(math.hypot(H-v-z['x_mm'],W//2-u-z['y_mm'])<56 for z in result):continue
+            # Black rim and at least some light background. Reject long bars.
+            shade=dark[v-36:v+37,u-36:u+37]>0
+            # White glyphs have a bright decorative ring inside the actual black rim.
+            if shade[(rho>=.90*r)&(rho<=1.00*r)].mean()<.60:continue
+            if shade[(rho>=r+2)&(rho<=r+5)].mean()>.60:continue
+            crop=bev[v-36:v+37,u-36:u+37]
+            result.append(dict(x_mm=H-v,y_mm=W//2-u,team=team(crop),diameter_mm=round(float(r*2),1)))
     return sorted(result,key=lambda z:z['x_mm'])
-
+class Projector:
+    """Cache lens+plane remaps at one fixed gimbal pose; rebuild if optics or angle changes."""
+    def __init__(self,cfg,planes=('points17','points0')):
+        self.size=tuple(cfg['size_wh'])
+        k=np.asarray(cfg['K'],float);d=np.asarray(cfg['D'],float)
+        mx,my=cv.initUndistortRectifyMap(k,d,None,k,self.size,cv.CV_32FC1)
+        self.maps={}
+        for name in planes:
+            matrix=homography(cfg[name])
+            u,v=[cv.warpPerspective(m,matrix,(W,H),borderValue=-10000) for m in (mx,my)]
+            mask=(u<0)|(v<0)|(u>=self.size[0]-1)|(v>=self.size[1]-1)
+            u[mask]=v[mask]=-100
+            self.maps[name]=cv.convertMaps(u,v,cv.CV_16SC2)
+    def warp(self,frame,plane='points17'):
+        if frame.shape[1::-1]!=self.size:raise ValueError("calibration resolution mismatch")
+        return cv.remap(frame,*self.maps[plane],cv.INTER_LINEAR,borderValue=(210,210,210))
 def run(frame,cfg):
-    if list(frame.shape[1::-1])!=cfg['size_wh']:raise ValueError("different resolution")
-    im=cv.undistort(frame,np.array(cfg['K'],float),np.array(cfg['D'],float))
-    mat=homography(cfg['points17'])
-    # Border fill is light to avoid merging the whole outside into one component.
-    bird=cv.warpPerspective(im,mat,(W,H),borderValue=(210,210,210))
+    bird=Projector(cfg,('points17',)).warp(frame)
     return bird,detect(bird)
 
 def test():
-    assert packet(1,200,-100,0).hex()=='a55a0100c8009cff00000124f4'
+    assert command(1,2,(300,-200,400),40).hex()=='a5b20100022c0138ff90010000000000002800aabb'
     a=np.full((H,W,3),218,np.uint8)
     for x,y,color in [(225,100,(0,0,220)),(360,-120,(230,230,230)),(550,0,(80,80,80))]:
         p=(W//2-y,H-x)

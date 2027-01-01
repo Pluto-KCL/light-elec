@@ -1,0 +1,5 @@
+{"t_ms":0,"pose":[570,0,3.141593],"tokens":[{"x_mm":570,"y_mm":34,"team":"red","points":3},{"x_mm":570,"y_mm":-34,"team":"red","points":5}],"opponents":[],"scene_checked":true,"remaining_s":56}
+{"t_ms":40,"pose":[570,0,3.141593],"tokens":[{"x_mm":570,"y_mm":34,"team":"red","points":3},{"x_mm":570,"y_mm":-34,"team":"red","points":5}],"opponents":[],"scene_checked":true,"remaining_s":55.96}
+{"t_ms":80,"pose":[570,0,3.141593],"tokens":[{"x_mm":570,"y_mm":34,"team":"red","points":3},{"x_mm":570,"y_mm":-34,"team":"red","points":5}],"opponents":[],"scene_checked":true,"remaining_s":55.92}
+{"t_ms":120,"pose":[570,0,3.141593],"tokens":[{"x_mm":570,"y_mm":34,"team":"red","points":3},{"x_mm":570,"y_mm":-34,"team":"red","points":5}],"opponents":[],"scene_checked":true,"remaining_s":55.88}
+{"t_ms":160,"pose":[570,0,3.141593],"tokens":[{"x_mm":570,"y_mm":34,"team":"red","points":3},{"x_mm":570,"y_mm":-34,"team":"red","points":5}],"opponents":[],"scene_checked":true,"remaining_s":55.84}

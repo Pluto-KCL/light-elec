@@ -1,60 +1,68 @@
-/* Reference only, no GPIO writes. C99. Body +x forward, +y left, +yaw CCW.
-   Order FL FR RL RR. Includes small executable tests when compiled with -DTEST. */
-#include <stdint.h>
+/* STM32F407VE + TB6612, portable core. External hardware inhibit/timeout required.
+   Run step every 2 ms. Feed only fresh gyro data (bias removed). Serialize all calls. */
+#include "motion.h"
 #include <math.h>
-#include <stdbool.h>
-#define K 0.185f
-#define R 0.030f
-#define DT 0.005f
-#define CPR 1632.67f
-#define MAX_RAD 16.0f
-typedef struct {float x,y,w;} Twist;
-typedef struct {float integ,speed; int direction;} Loop;
-typedef struct {float duty_a; unsigned level_b;} Pins;
-typedef struct {Twist cmd;uint32_t stamp;uint16_t seq;bool valid;} Link;
-static float clip(float a,float m){return fmaxf(-m,fminf(m,a));}
-float inverse(Twist v,float t[4]){
- float k=K*v.w;
- t[0]=(v.x-v.y-k)/R;t[1]=(v.x+v.y+k)/R;
- t[2]=(v.x+v.y-k)/R;t[3]=(v.x-v.y+k)/R;
- float scale=1;
- for(int i=0;i<4;i++)scale=fmaxf(scale,fabsf(t[i])/MAX_RAD);
- for(int i=0;i<4;i++)t[i]/=scale;
- return scale;
-}
-Twist forward(const float t[4]){
- return (Twist){R*(t[0]+t[1]+t[2]+t[3])/4,
- R*(-t[0]+t[1]+t[2]-t[3])/4,R*(-t[0]+t[1]-t[2]+t[3])/(4*K)};
-}
-float ticks_to_speed(uint16_t now,uint16_t prev,int sign){
- int32_t a=(uint16_t)(now-prev);
- if(a>=32768)a-=65536;
- return sign*a*6.283185307f/(DT*CPR);
-}
-/* Input rad/s. Gains only for an unloaded initial trial. free_rad_s is measured
-   NO-LOAD speed (rad/s), positive at current voltage. */
-float regulate(Loop *q,float target,float raw,float free_rad_s,bool enable){
- if(!enable||!isfinite(target)||!isfinite(raw)||!isfinite(free_rad_s)||free_rad_s<1){
-  *q=(Loop){0};return 0;
+#include <string.h>
+#include <stdlib.h>
+#define TAU 6.28318530718f
+#define DT .002f
+static float clip(float a,float cap){return fminf(cap,fmaxf(-cap,a));}
+static float wrap(float a){return remainderf(a,TAU);}
+static bool finite3(Vec v){return isfinite(v.x)&&isfinite(v.y)&&isfinite(v.w);}
+static bool config_ok(Config p){
+ if(!p.verified||!(p.r>.005f&&p.r<.12f&&p.k>.03f&&p.k<.3f&&p.ky>.3f&&p.ky<2&&p.limit>0&&p.limit<=40))return false;
+ for(int j=0;j<4;j++){
+  if(!(p.cpr[j]>0&&p.cpr[j]<100000&&p.free_rad[j]>=p.limit&&p.free_rad[j]<300))return false;
+  if((p.polarity[j]!=1&&p.polarity[j]!=-1)||(p.enc[j]!=1&&p.enc[j]!=-1))return false;
  }
- q->speed+=0.35f*(raw-q->speed);
- if(fabsf(target)<0.05f){q->integ=0;return 0;}
- float e=target-q->speed;
- float u=target/free_rad_s+0.018f*e+q->integ;
- if(fabsf(u)<0.90f||u*e<0)q->integ=clip(q->integ+0.15f*DT*e,0.28f);
- return clip(u,0.90f);
+ return true;
 }
-/* MDD3A table 3. Add a full brake tick before changing sign.
-   Hardware must coordinate B and PWM updates; never write B alone while moving. */
-Pins bridge(Loop *q,float u){
- if(!isfinite(u))u=0;
- u=clip(u,0.90f);
- int d=(u>0)-(u<0);
- if(!d||q->direction*d<0){
-  q->direction=0;q->integ=0;return (Pins){0,0};
+void halt(Car *c){
+ c->mode=0;c->armed=false;c->has_rx=false;c->cmd=(Vec){0};
+ memset(c->loop,0,sizeof c->loop);
+}
+bool arm(Car *c,Config p,Vec start,const uint16_t counts[4],uint32_t now){
+ *c=(Car){0};
+ if(!config_ok(p)||!finite3(start)||fabsf(start.x)>1.5f||fabsf(start.y)>1.0f)return false;
+ c->cfg=p;c->pose=start;c->tick_ms=now;c->last_rx=now;c->armed=true;
+ memcpy(c->prev,counts,sizeof c->prev);return true;
+}
+static float inverse(Config a,Vec v,float t[4]){
+ float u=v.y/a.ky,b=a.k*v.w;
+ t[0]=(v.x-u-b)/a.r;t[1]=(v.x+u+b)/a.r;
+ t[2]=(v.x+u-b)/a.r;t[3]=(v.x-u+b)/a.r;
+ float s=1;
+ for(int i=0;i<4;i++)s=fmaxf(s,fabsf(t[i])/a.limit);
+ for(int i=0;i<4;i++)t[i]/=s;
+ return s;
+}
+static Vec forward(Config a,const float d[4]){
+ float b=a.r*.25f;
+ return (Vec){b*(d[0]+d[1]+d[2]+d[3]),a.ky*b*(-d[0]+d[1]+d[2]-d[3]),b*(-d[0]+d[1]-d[2]+d[3])/a.k};
+}
+static Vec position(Vec cur,Vec dest){
+ float dx=dest.x-cur.x,dy=dest.y-cur.y,t=cur.w;
+ float d=hypotf(dx,dy),da=wrap(dest.w-t);
+ float s=(d<.012f||fabsf(da)>.65f)?0:fminf(1.6f,.32f/d);
+ return (Vec){s*(cosf(t)*dx+sinf(t)*dy),s*(-sinf(t)*dx+cosf(t)*dy),fabsf(da)<.025f?0:clip(2.4f*da,1.25f)};
+}
+static Pins drive(PI *l,float goal,float free_rad,int polarity){
+ /* zero output uses STBY high, IN1=IN2=0 and PWM=1 (coast). */
+ Pins coast={0,0,1};
+ if(fabsf(goal)<.05f){l->i=0;l->wait=0;return coast;}
+ float e=goal-l->rpm_rad;
+ float raw=goal/free_rad+.016f*e+l->i;
+ if(fabsf(raw)<.80f||raw*e<0)l->i=clip(l->i+.10f*DT*e,.20f);
+ float u=clip(raw,.80f);
+ if(u*goal<=0){l->i=0;l->wait=0;return coast;}
+ int dir=(u>0?1:-1)*polarity;
+ if(l->last&&l->last!=dir){
+  l->i=0;
+  if(fabsf(l->rpm_rad)>.8f){l->wait=0;return coast;}
+  if(++l->wait<4)return coast;
  }
- q->direction=d;
- return d>0?(Pins){u,0}:(Pins){1+u,1};
+ l->wait=0;l->last=dir;
+ return (Pins){dir>0,dir<0,fabsf(u)};
 }
 uint16_t crc16(const uint8_t *p,unsigned n){
  uint16_t c=0xffff;
@@ -66,44 +74,71 @@ uint16_t crc16(const uint8_t *p,unsigned n){
 }
 static uint16_t le(const uint8_t *p){return (uint16_t)(p[0]+256u*p[1]);}
 static int signed16(const uint8_t *p){int n=le(p);return n>=32768?n-65536:n;}
-/* 13-byte little-endian command. Outer state machine MUST latch faults, 
-   flush serial queue and explicitly re-arm after a safety stop. */
-bool receive(Link *s,const uint8_t *p,unsigned n,uint32_t ms){
- if(n!=13||p[0]!=0xa5||p[1]!=0x5a||crc16(p,11)!=le(p+11))return false;
- uint16_t seq=le(p+2),delta=(uint16_t)(seq-s->seq);
- if(s->valid&&(delta==0||delta>=32768))return false;
- if(p[10]!=1){s->valid=false;s->cmd=(Twist){0};return false;}
- Twist a={signed16(p+4)*0.001f,signed16(p+6)*0.001f,signed16(p+8)*0.001f};
- if(fabsf(a.x)>0.6f||fabsf(a.y)>0.6f||fabsf(a.w)>2.1f){s->valid=false;return false;}
- *s=(Link){a,ms,seq,true};return true;
-}
-bool ready(const Link *s,uint32_t ms,bool armed,bool estop){
- return armed&&!estop&&s->valid&&(uint32_t)(ms-s->stamp)<120;
-}
-#ifdef TEST
-#include <stdio.h>
-#include <assert.h>
-int main(void){
- float t[4];
- for(int i=-5;i<=5;i++)for(int j=-5;j<=5;j++)for(int k=-3;k<=3;k++){
-  Twist v={i*.1f,j*.1f,k*.5f};
-  float s=inverse(v,t);Twist z=forward(t);
-  assert(fabsf(z.x*s-v.x)<1e-5f&&fabsf(z.y*s-v.y)<1e-5f&&fabsf(z.w*s-v.w)<1e-5f);
-  for(int l=0;l<4;l++)assert(fabsf(t[l])<=MAX_RAD+.0001f);
+
+/* V2 A5 B2 seq mode target[3] delta[3] frame_age_ms crc16.
+   bit7: apply ONE new body-pose innovation in world frame, already latency-compensated.
+   valid mode=1 body twist, mode=2 field target. 0 stops and latches. */
+bool receive(Car *c,const uint8_t *p,unsigned n,uint32_t now){
+ if(!c->armed||n!=21||p[0]!=0xa5||p[1]!=0xb2||crc16(p,19)!=le(p+19))return false;
+ if((p[4]&127)==0){halt(c);return false;}
+ uint16_t seq=le(p+2),delta=(uint16_t)(seq-c->seq);
+ if((now-c->last_rx)>=120){halt(c);return false;}
+ if(c->has_rx&&(!delta||delta>=32768))return false;
+ int mode=p[4]&127;
+ int tx=signed16(p+5),ty=signed16(p+7),tw=signed16(p+9);
+ Vec t={tx*.001f,ty*.001f,tw*.001f};
+ if(le(p+17)>150||(mode!=1&&mode!=2)||
+  (mode==1&&(hypotf(tx,ty)>600||abs(tw)>2099))||
+  (mode==2&&(abs(tx)>1500||abs(ty)>1000||abs(tw)>3142))){
+  halt(c);return false;
  }
- inverse((Twist){0,.12f,0},t);assert(t[0]<0&&t[1]>0&&t[2]>0&&t[3]<0);
- assert(ticks_to_speed(2,65534,1)>0&&ticks_to_speed(65534,2,1)<0);
- Loop q={0};Pins a=bridge(&q,.3f);assert(a.level_b==0&&a.duty_a>0);
- a=bridge(&q,-.3f);assert(a.level_b==0&&a.duty_a==0);
- a=bridge(&q,-.3f);assert(a.level_b==1&&fabsf(a.duty_a-.7f)<1e-5f);
- assert(regulate(&q,10,0,22,false)==0);assert(fabsf(regulate(&q,16,-80,22,true))<=.901f);
- assert(crc16((const uint8_t*)"123456789",9)==0x29b1);
- uint8_t packet[13]={0xa5,0x5a,1,0,200,0,156,255,0,0,1};
- uint16_t c=crc16(packet,11);packet[11]=(uint8_t)c;packet[12]=(uint8_t)(c>>8);
- Link r={0};assert(receive(&r,packet,13,10));assert(fabsf(r.cmd.y+.1f)<.0001f);
- assert(!receive(&r,packet,13,50));assert(ready(&r,129,true,false));assert(!ready(&r,130,true,false));
- assert(!ready(&r,100,true,true));packet[2]++;assert(!receive(&r,packet,13,88));
- printf("847 twists, wrap, bridge, PI, watchdog and CRC passed. Packet CRC=%04X\n",c);
- return 0;
+ if(p[4]&128){
+  int dx=signed16(p+11),dy=signed16(p+13),da=signed16(p+15);
+  float x=dx*.001f,y=dy*.001f,a=da*.001f;
+  if(hypotf(dx,dy)>120||abs(da)>149){halt(c);return false;}
+  c->pose.x+=.30f*x;c->pose.y+=.30f*y;c->pose.w=wrap(c->pose.w+.30f*a);
+ }
+ c->frame_age=le(p+17);c->seq=seq;c->mode=(uint8_t)mode;c->target=t;c->last_rx=now;c->has_rx=true;return true;
 }
-#endif
+static void put16(uint8_t *p,uint16_t x){p[0]=(uint8_t)x;p[1]=(uint8_t)(x>>8);}
+unsigned report(const Car *c,uint8_t f[17]){
+ f[0]=0x5a;f[1]=0xb2;put16(f+2,c->seq);
+ put16(f+4,(uint16_t)c->tick_ms);put16(f+6,(uint16_t)(c->tick_ms>>16));
+ put16(f+8,(uint16_t)lroundf(clip(c->pose.x,32)*1000));
+ put16(f+10,(uint16_t)lroundf(clip(c->pose.y,32)*1000));
+ put16(f+12,(uint16_t)lroundf(wrap(c->pose.w)*1000));
+ f[14]=c->armed?(uint8_t)(128|c->mode):0;put16(f+15,crc16(f,15));return 17;
+}
+Outputs step(Car *c,const uint16_t cnt[4],float z,uint32_t now,bool safe){
+ Outputs out={0};
+ uint32_t ms=now-c->tick_ms;
+ if(!safe||!c->armed||!isfinite(z)||fabsf(z)>12||ms!=2||
+    (now-c->last_rx)>=120||(now-c->last_rx)+c->frame_age>150){
+  halt(c);return out;
+ }
+ c->tick_ms=now;
+ float dr[4];
+ for(int i=0;i<4;i++){
+  int d=(uint16_t)(cnt[i]-c->prev[i]);c->prev[i]=cnt[i];
+  if(d>=32768)d-=65536;
+  dr[i]=(float)(d*c->cfg.enc[i])*TAU/c->cfg.cpr[i];
+  if(fabsf(dr[i])>2*DT*c->cfg.free_rad[i]+2*TAU/c->cfg.cpr[i]){halt(c);return out;}
+  c->loop[i].rpm_rad+=.18f*(dr[i]/DT-c->loop[i].rpm_rad);
+ }
+ Vec b=forward(c->cfg,dr);float mid=c->pose.w+z*DT*.5f;
+ c->pose.x+=cosf(mid)*b.x-sinf(mid)*b.y;
+ c->pose.y+=sinf(mid)*b.x+cosf(mid)*b.y;
+ c->pose.w=wrap(c->pose.w+z*DT);
+ if(!finite3(c->pose)||fabsf(c->pose.x)>1.65f||fabsf(c->pose.y)>1.15f){halt(c);return out;}
+ if(!c->has_rx)return out;
+ if(c->phase==0){
+  Vec ref=c->mode==2?position(c->pose,c->target):c->target;
+  c->cmd.x+=clip(ref.x-c->cmd.x,.016f);
+  c->cmd.y+=clip(ref.y-c->cmd.y,.016f);
+  c->cmd.w+=clip(ref.w-c->cmd.w,.08f);
+ }
+ c->phase=(c->phase+1)%10;
+ float set[4];inverse(c->cfg,c->cmd,set);
+ for(int i=0;i<4;i++)out.motor[i]=drive(c->loop+i,set[i],c->cfg.free_rad[i],c->cfg.polarity[i]);
+ out.stby=true;return out;
+}
