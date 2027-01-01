@@ -2,6 +2,7 @@
 固定 32 枚棋子，分别模拟直达、绕一辆对手车、密堆和封路。
 在相同单子场景比较 V3.1、V4.0 原路径和 V4.1 简化路径，另计近场 0.5 s 动作预测。
 用 --shortcuts-only --n 100 单独比较固定准备点的 A* 路径。
+用 --timing-only --n 100 对照 V4.1 和 V4.2，按同一麦轮模型重新估时。
 不统计视觉、串口、操作系统调度或车辆反应时间。须在目标板复测。
 """
 import argparse
@@ -16,10 +17,11 @@ from pathlib import Path
 
 base=Path(__file__).resolve().parent
 source=base if (base/'planner.py').is_file() else base/'05-方案B四麦轮赛车'/'04-算法参考'
-if not (source/'planner.py').is_file():raise SystemExit('请将本文件与 V4.1 的 planner.py 和 push_model.py 放在同一目录。')
+if not (source/'planner.py').is_file():raise SystemExit('请将此脚本放在 V4.2 工程根目录或 04-算法参考 目录。')
 sys.path.insert(0,str(source))
 import planner as p
 from push_model import local_step, Slip
+from travel_time import DEFAULT_TIMING, MecanumTiming
 
 def case(points):
   scores=[10]+[v for v in [5,3,3,2,2] for _ in range(2)]+[1]*5
@@ -55,7 +57,7 @@ def compare(name, tokens, obs, n):
     for j in range(-4, n):
         for k in (j % 3, (j+1) % 3, (j+2) % 3):
             t = perf_counter()
-            out = p.choose(*args, yaw=pi, baseline=(k == 0), simplify=(k == 2))
+            out = p.choose(*args, yaw=pi, baseline=(k == 0), simplify=(k == 2), timing=None)
             elapsed = 1000*(perf_counter()-t)
             if k < 2 and common_fields(out) != ref:
                 raise AssertionError((name, j, out, ref))
@@ -63,7 +65,7 @@ def compare(name, tokens, obs, n):
                 raise AssertionError((name, j, out, short_ref))
             if j >= 0:
                 times[k].append(elapsed)
-    opts = p.candidates(*args[:4], opponents=obs)
+    opts = p.candidates(*args[:4], opponents=obs, timing=None)
     print(name, 'candidates', len(opts), 'vertices raw/simplified',
           len(ref['path']) if ref else 'none', len(short_ref['path']) if short_ref else 'none')
     for label, values in zip(['V3.1', 'V4.0', 'V4.1'], times):
@@ -91,7 +93,7 @@ def shortcuts(n):
         legs = [None, None]
         for mode in (k % 2, 1-k % 2):
             t = perf_counter()
-            path = p.astar(start, stage, blocks, simplify=bool(mode))
+            path = p.astar(start, stage, blocks, simplify=bool(mode), timing=None)
             elapsed = 1000*(perf_counter()-t)
             if path is not None:
                 if (path[0], path[-1]) != (start, stage):
@@ -125,6 +127,62 @@ def shortcuts(n):
         describe(label + ' per leg', times)
 
 
+def time_compare(n, timing):
+    """Re-time both planners' routes on one wheel model. No wall-clock speedup claim."""
+    _, chips, _ = layout()[1]
+    discs = [(*q['xy'], 34) for q in chips]
+    rng = random.Random(20261228)
+    totals = [[], []]
+    compute = [[], []]
+    changed = before = 0
+    def rescore(plan, yaw):
+        # Give the previous planner the better of the two rotation orders too.
+        travel = min(timing.travel_seconds(plan['path'], h) for h in (yaw, plan['yaw']))
+        return travel + timing.turn_seconds(yaw, plan['yaw']) + timing.push_seconds(plan['distance']) + 2.
+
+    fixed = ('red', (1150,125), chips, 110, [(519,47,205)])
+    for profile in (None,timing):
+        candidate = p.choose(*fixed, yaw=pi, timing=profile)
+        path = candidate['path']
+        print('  fixed', 'V4.1' if profile is None else 'V4.2',
+              'length mm', round(sum(map(dist,path,path[1:])),2),
+              'common ETA s', round(rescore(candidate,pi),4))
+    for j in range(n):
+        start = rng.randint(1030,1160), rng.randint(-150,150)
+        obs = [(rng.randint(505,580), rng.randint(-175,175), 205)]
+        yaw = rng.uniform(-pi,pi)
+        plans = [None,None]
+        for k in (j%2,1-j%2):
+            t = perf_counter()
+            plans[k] = p.choose('red',start,chips,110,obs,yaw=yaw,timing=timing if k else None)
+            compute[k].append((perf_counter()-t)*1000)
+        old, new = plans
+        if not old or not new or old['indices'] != new['indices'] or old['merit'] != new['merit']:
+            raise AssertionError(('unpaired benchmark', j, old, new))
+        for k, plan in enumerate(plans):
+            path_stats(plan['path'], obs+discs)
+            totals[k].append(rescore(plan, yaw))
+        if (not math.isclose(new['eta'], totals[1][-1], rel_tol=1e-10)
+                or totals[1][-1] > totals[0][-1]+1e-9):
+            raise AssertionError(('time comparison', j, old, new))
+        before += new['turn_at']=='start'
+        changed += old['goal'] != new['goal']
+    saving = [100*(a-b)/a for a,b in zip(*totals)]
+    faster = sum(x>1e-7 for x in saving)
+    print(f'  {n} paired, {faster} lower ETA, {changed} different goals, {before} turn first, '
+          f'mean saving {statistics.mean(saving):.3f}%, median {statistics.median(saving):.3f}%, '
+          f'max {max(saving):.3f}%')
+    for k, version in enumerate(('V4.1','V4.2')):
+        print(f'  {version} re-timed mean ETA {statistics.mean(totals[k]):.4f} s')
+        describe(version+' choose', compute[k])
+
+
+def timing_bench(n):
+    for profile in (DEFAULT_TIMING, MecanumTiming(side_scale=.8)):
+        print('Mecanum model, wheel mm/s',profile.wheel_mm_s,'side scale',profile.side_scale)
+        time_compare(n, profile)
+
+
 def local(n):
     # Near-contact case with nonzero lateral and angular error.
     obstacles = [(600., 400., 205., -40., -30.), (-500., 200., 34., 0., 0.)]
@@ -145,7 +203,7 @@ def exhaustive(args, *, simplify=True):
     """No candidate cutoff, pruning or collision cache. Single pieces only."""
     team, start, chips, seconds, opponents, golden, pair, yaw = args
     blocks = list(opponents) + [(*c['xy'], 34) for c in chips]
-    candidates = p.candidates(team, start, chips, seconds, golden, opponents, pair)
+    candidates = p.candidates(team, start, chips, seconds, golden, opponents, pair, timing=None)
     best = None
     for opt in candidates:
         path = p._Roadmap(blocks, cache=False).path(start, opt['stage'], simplify=simplify)
@@ -172,10 +230,10 @@ def check_random(n):
             if min(dist(ex[:2],u) for u in xy)>ex[2]+34:break
         pose=(rng.randint(1071,1210),rng.randint(-140,140))
         args=('red',pose,case(xy),110,[ex] if i%3 else [],False,False,pi)
-        prior = p.choose(*args, simplify=False)
+        prior = p.choose(*args, simplify=False, timing=None)
         if prior != exhaustive(args, simplify=False):
             raise AssertionError(('V4.0 exhaustive mismatch', i))
-        out = p.choose(*args)
+        out = p.choose(*args, timing=None)
         if out != exhaustive(args):
             raise AssertionError(('exhaustive mismatch', i))
         if prior and (not out or out['value'] < prior['value']-1e-12):
@@ -190,10 +248,14 @@ if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--n',type=int,default=100)
     ap.add_argument('--check',type=int,default=40)
-    ap.add_argument('--shortcuts-only', action='store_true')
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument('--shortcuts-only', action='store_true')
+    mode.add_argument('--timing-only', action='store_true')
     args=ap.parse_args()
     if args.n<=0 or args.check<0:ap.error('n>0, check>=0')
     print(platform.processor(),platform.python_version(),args.n,'runs per case')
+    if not args.shortcuts_only:timing_bench(args.n)
+    if args.timing_only:sys.exit(0)
     shortcuts(args.n)
     if args.shortcuts_only:sys.exit(0)
     for a in layout():compare(*a,args.n)

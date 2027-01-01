@@ -22,7 +22,8 @@ def telemetry(frame):
     if len(frame)!=17 or frame[:2]!=b'\x5a\xb2' or frame[-2:]!=crc(frame[:-2]):raise ValueError('bad report')
     _,_,seq,ms,x,y,w,status=struct.unpack('<BBHIhhhB',frame[:-2])
     return dict(seq=seq,ms=ms,pose=(x,y,w/1000),armed=bool(status&128),mode=status&127)
-def config_text(p):
+def config_values(p):
+    """Validate once and share exactly the same limits with the planner and C header."""
     if p['actual_verified'] is not True:raise ValueError('先核对全部实测项，默认禁止生成上车配置')
     def valid(x,lo,hi):return type(x) in (int,float) and lo<=x<=hi
     def arr(key,lo,hi,k=1):
@@ -36,10 +37,13 @@ def config_text(p):
     r=p['wheel_diameter_mm']/2000
     k=(p['track_mm']+p['wheelbase_mm'])/2000
     if not (.005<r<.12 and .03<k<.3):raise ValueError('r/k')
-    return ('#include "motion.h"\nstatic const Config car_config={.r=%s,.k=%s,.ky=%s,.limit=%s,'
-        '.cpr=%s,.free_rad=%s,.polarity=%s,.enc=%s,.verified=true};\n')%(r,k,p['side_scale'],limit,
+    return (r,k,p['side_scale'],limit,
             arr('cpr',1,99999),arr('free_rpm',p['loaded_rpm_min'],2500,math.pi/30),
             arr('motor_sign',-1,1),arr('encoder_sign',-1,1))
+
+def config_text(p):
+    return ('#include "motion.h"\nstatic const Config car_config={.r=%s,.k=%s,.ky=%s,.limit=%s,'
+        '.cpr=%s,.free_rad=%s,.polarity=%s,.enc=%s,.verified=true};\n')%config_values(p)
 if __name__=='__main__':
     import argparse
     ap=argparse.ArgumentParser()

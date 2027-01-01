@@ -1,0 +1,1 @@
+{"schema":"push-trace-v1","source":"synthetic_time_detour","scene":{"t_ms":0,"team":"red","pose":[1150,125,3.141592653589793],"tracks":[{"uid":0,"xy":[-200,0],"team":"red","points":10,"probability":1,"refined":true,"last_seen_ms":0}],"scene_checked":true,"twist":[0,0,0],"opponents":[[519,47,205]],"remaining_s":40}}

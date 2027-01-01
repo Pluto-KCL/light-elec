@@ -2,6 +2,7 @@
 from math import dist, isfinite, remainder, tau
 
 from planner import choose, in_goal
+from travel_time import DEFAULT_TIMING
 from push_model import Slip, ZERO, centre, contact_at_report, local_step, slip_delta
 
 MAX_AGE_MS = 110
@@ -27,12 +28,13 @@ class PushPlanner:
     """One instance per round. A lock contains stable IDs and fixed goal geometry,
     never coordinates predicted in place of an observation.
     """
-    def __init__(self, team, *, golden=False, pair=False, slip=Slip(), simplify=True):
+    def __init__(self, team, *, golden=False, pair=False, slip=Slip(), simplify=True,
+                 timing=DEFAULT_TIMING):
         if team not in ('red', 'white'):
             raise ValueError('team')
         self.team, self.golden = team, golden
         self.pair, self.slip = pair and not golden, slip
-        self.simplify = simplify
+        self.simplify, self.timing = simplify, timing
         self.lock = None
         self.last = self.epoch = self.last_now = None
         self.reference = None
@@ -88,7 +90,8 @@ class PushPlanner:
         if self.lock is None:
             # Expensive path planning belongs off the 20 ms heartbeat thread.
             plan = choose(self.team, pose[:2], tracks, seconds, [b[:3] for b in opponents],
-                          self.golden, self.pair, pose[2], simplify=self.simplify)
+                          self.golden, self.pair, pose[2], simplify=self.simplify,
+                          timing=self.timing, slip=self.slip)
             if not plan:
                 return _hold('no_path')
             selected = [tracks[i] for i in plan['indices']]

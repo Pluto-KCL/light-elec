@@ -6,6 +6,7 @@ from pathlib import Path
 from planner import world, choose
 from predictive import PushPlanner, obstacles_at
 from push_model import Slip
+from travel_time import DEFAULT_TIMING, MecanumTiming
 
 class Tracks:
     def __init__(self):
@@ -48,12 +49,13 @@ class Tracks:
 
 
 def replay(lines, team, golden=False, pair=False, *, predict=False, baseline=False,
-           slip=Slip(), simplify=True):
+           slip=Slip(), simplify=True, timing=DEFAULT_TIMING):
     """Replay raw observations or exact VehicleLink snapshots. Never replay motor commands."""
     if predict and baseline:
         raise ValueError('choose prediction or V3.1 baseline')
     tracker = Tracks()
-    session = PushPlanner(team, golden=golden, pair=pair, slip=slip, simplify=simplify) if predict else None
+    session = (PushPlanner(team, golden=golden, pair=pair, slip=slip, simplify=simplify,
+                           timing=timing) if predict else None)
     previous = epoch = source = None
     for ln in lines:
         r = json.loads(ln)
@@ -89,7 +91,7 @@ def replay(lines, team, golden=False, pair=False, *, predict=False, baseline=Fal
                 current = r.get('pose_now', pose)
                 plan = choose(team, tuple(current[:2]), items, r['remaining_s']-1-(now-ts)/1000,
                               [b[:3] for b in obstacles_at(scene)], golden, pair, current[2],
-                              baseline=baseline, simplify=simplify)
+                              baseline=baseline, simplify=simplify, timing=timing, slip=slip)
             if plan:
                 plan['uid'] = [items[i]['uid'] for i in plan['indices']]
             yield dict(t_ms=ts, tracks=items, suggestion=plan)
@@ -121,13 +123,24 @@ if __name__ == '__main__':
     versions = p.add_mutually_exclusive_group()
     versions.add_argument('--predict', action='store_true', help='preview local actions on fresh observations')
     versions.add_argument('--baseline', action='store_true', help='compare against V3.1 ranking and top 5')
-    p.add_argument('--no-simplify', action='store_true', help='keep raw V4.0 A* travel waypoints')
+    p.add_argument('--no-simplify', action='store_true', help='keep raw A* travel waypoints')
+    p.add_argument('--distance-only', action='store_true', help='use V4.1 distance cost and ETA')
+    p.add_argument('--vehicle', type=Path, help='verified measured.json for mecanum timing')
     p.add_argument('--slip', nargs=2, type=float, metavar=('FORWARD', 'LATERAL'))
     a = p.parse_args()
-    if a.slip and not a.predict:
-        p.error('--slip requires --predict')
+    timing = None if a.baseline or a.distance_only else DEFAULT_TIMING
+    if a.vehicle and timing is None:
+        p.error('--vehicle requires mecanum timing')
+    if a.slip and not a.predict and timing is None:
+        p.error('--slip requires mecanum timing or --predict')
+    try:
+        if a.vehicle:
+            timing = MecanumTiming.from_vehicle(json.loads(a.vehicle.read_text(encoding='utf-8-sig')))
+        residual = Slip(*a.slip) if a.slip else Slip()
+    except (ValueError, OSError) as exc:
+        p.error(str(exc))
     with a.jsonl.open(encoding='utf-8-sig') as f:
         rows = replay(f, a.team, a.golden, a.pair, predict=a.predict, baseline=a.baseline,
-                      simplify=not a.no_simplify, slip=Slip(*a.slip) if a.slip else Slip())
+                      simplify=not a.no_simplify, slip=residual, timing=timing)
         for r in ([summary(rows)] if a.summary else rows):
             print(json.dumps(r, ensure_ascii=False, allow_nan=False))

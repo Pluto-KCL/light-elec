@@ -53,25 +53,25 @@ class GlobalTests(unittest.TestCase):
         self.assertIsNone(grid.path(start, (700, -220)))
         around = grid.path(start, (-650, 550))
         self.assertGreater(len(around), 2)
-        self.assertEqual(around, planner.astar(start, (-650, 550), blocks))
+        self.assertEqual(around, planner.astar(start, (-650, 550), blocks, timing=None))
         self.assertIsNotNone(grid.path((920, 550), (650, -200)))
 
-    def test_bounds_match_all_routes(self):
+    def test_distance_bounds_match_all_routes(self):
         # Independently enumerate every valid route without branch-and-bound pruning.
         for y in (-390, -100, 0, 250):
             chips = [token(-50, y, points=3), token(580, 510, points=5)]
             start = (-780, 0)
             opponents = [(-400, -340, 50)]
             expected = []
-            for opt in planner.candidates('white', start, chips, 45, opponents=opponents):
+            for opt in planner.candidates('white', start, chips, 45, opponents=opponents, timing=None):
                 blocks = opponents+[(*q['xy'], 34) for q in chips]
-                path = planner.astar(start, opt['stage'], blocks)
+                path = planner.astar(start, opt['stage'], blocks, timing=None)
                 if path:
                     eta = (sum(map(math.dist, path[:-1], path[1:]))/300 + opt['distance']/160
                            + 2 + abs(opt['yaw'])/.9)
                     if eta <= 45:
                         expected.append(opt['merit']/eta)
-            out = planner.choose('white', start, chips, 45, opponents, yaw=0)
+            out = planner.choose('white', start, chips, 45, opponents, yaw=0, timing=None)
             self.assertTrue(expected)
             self.assertAlmostEqual(max(expected), out['value'])
 
@@ -136,8 +136,8 @@ class ShortcutTests(unittest.TestCase):
                           rng.choice((34, 100, 205))) for _ in range(6)]
             step, radius = ((50, 205), (65, 190))[i % 2]
             args = start, goal, obstacles, step, radius
-            raw = planner.astar(*args, simplify=False)
-            short = planner.astar(*args)
+            raw = planner.astar(*args, simplify=False, timing=None)
+            short = planner.astar(*args, timing=None)
             if raw is None:
                 self.assertIsNone(short)
                 continue
@@ -158,7 +158,7 @@ class ShortcutTests(unittest.TestCase):
         chips = [token(-200, team='red', points=10)]
         def plan(seconds=110, **options):
             return planner.choose('red', (1050, 0), chips, seconds, [(540, 0, 205)],
-                                  yaw=math.pi, **options)
+                                  yaw=math.pi, timing=None, **options)
         raw, short = plan(simplify=False), plan()
         self.assertEqual(plan(baseline=True)['path'], raw['path'])
         for k in ('indices', 'stage', 'contact', 'goal', 'finish', 'exit', 'yaw', 'merit'):
@@ -179,7 +179,7 @@ class ShortcutTests(unittest.TestCase):
         lines = fixture.read_text(encoding='utf-8').splitlines()
         for predict in (False, True):
             def run(**options):
-                return next(replay(lines, 'red', predict=predict, **options))
+                return next(replay(lines, 'red', predict=predict, timing=None, **options))
             raw, short = run(simplify=False), run()
             self.assertLess(len(short['suggestion']['path']), len(raw['suggestion']['path']))
             if predict:

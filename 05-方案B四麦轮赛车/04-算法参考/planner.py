@@ -1,8 +1,9 @@
-"""V4.1 advisory planning. World mm (red goal -X), yaw rad CCW. No actuator/serial writes."""
+"""V4.2 advisory planning. World mm (red goal -X), yaw rad CCW. No actuator/serial writes."""
 from math import hypot,cos,sin,atan2,dist,pi,remainder,isfinite
 from heapq import heappush, heappop
 
-from push_model import contact_margin
+from push_model import Slip, contact_margin
+from travel_time import DEFAULT_TIMING, SETUP_S
 
 def world(pose,local):
     x,y,yaw=pose;u,v=local
@@ -45,12 +46,16 @@ class _Roadmap:
         self.component = None
 
     def clear(self, a, b):
+        # Cached edges already passed the boundary check on this immutable
+        # scene. The two heading searches share geometry, never time costs.
+        if self.cache:
+            known = self.edges.get((a, b))
+            if known is not None:
+                return known
         if not legal(a, self.radius) or not legal(b, self.radius):
             return False
         checks = self.blocks
         if self.cache:
-            if (a, b) in self.edges:
-                return self.edges[a, b]
             # A short edge cannot leave this expanded box. Long direct
             # connections always check every obstacle, even far from a.
             if dist(a, b) <= self.step * 1.5:
@@ -80,7 +85,44 @@ class _Roadmap:
             i = j
         return result
 
-    def path(self, start, goal, *, simplify=True):
+    def path(self, start, goal, *, simplify=True, metric=None):
+        """Search in seconds, or use a distance-only metric for legacy comparisons."""
+        if metric is None:
+            return self._search(start, goal, simplify, None)
+        result = self.timed_path(start, goal, (metric,), simplify=simplify)
+        return result[0] if result else None
+
+    def timed_path(self, start, goal, metrics, *, simplify=True):
+        """Compare legal routes at each fixed heading. Return path, seconds, metric index."""
+        paths = []
+        for metric in metrics:
+            path = self._search(start, goal, simplify, metric)
+            if not path:
+                # All headings use exactly the same graph and collision envelope.
+                return None
+            if path not in paths:
+                paths.append(path)
+            if len(path) == 2:
+                break  # Straight travel attains the bound for every heading.
+        if simplify and len(paths[0]) > 2:
+            # The best grid path may cease to be best after greedy shortcuts.
+            # Re-score the old V4.1 detour with the same time model as a fallback.
+            other = self._search(start, goal, True, None)
+            if other and other not in paths:
+                paths.append(other)
+        best = None
+        for path in paths:
+            length = sum(map(dist, path, path[1:]))
+            for i, metric in enumerate(metrics):
+                seconds = sum(metric(b[0]-a[0], b[1]-a[1]) for a,b in zip(path, path[1:]))
+                # Resolve floating-point ties with distance, waypoint count and
+                # finally a preference for keeping the current travel heading.
+                key = round(seconds, 12), length, len(path), i
+                if best is None or key < best[0]:
+                    best = key, path, seconds, i
+        return best[1:]
+
+    def _search(self, start, goal, simplify, metric):
         start, goal = tuple(start), tuple(goal)
         if not self.clear(start, start) or not self.clear(goal, goal):
             return None
@@ -93,9 +135,17 @@ class _Roadmap:
             if not any(dist(p, goal) <= self.step*1.5 and self.clear(p, goal)
                        for p in self.component[1]):
                 return None
-        q = [(dist(start, goal), 0, start)]
+        # The fixed-heading time is a norm, so a direct segment is a lower
+        # bound and the exact cost of a clear final connector, even off-grid.
+        def estimate(p):
+            return dist(p, goal) if metric is None else metric(goal[0]-p[0], goal[1]-p[1])
+
+        q = [(estimate(start), 0, start)]
         cost, prev = {start: 0}, {start: None}
         step = self.step
+        offsets = ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1))
+        moves = [(dx*step, dy*step, step*hypot(dx, dy) if metric is None
+                  else metric(dx*step, dy*step)) for dx,dy in offsets]
         while q:
             _, g, p = heappop(q)
             if g > cost[p]:
@@ -107,25 +157,32 @@ class _Roadmap:
                     p = prev[p]
                 path.reverse()
                 return self._shortcut(path) if simplify else path
-            for dx, dy in ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)):
-                b = p[0]+dx*step, p[1]+dy*step
-                v = g+step*hypot(dx, dy)
+            for dx, dy, edge in moves:
+                b = p[0]+dx, p[1]+dy
+                v = g+edge
                 if v >= cost.get(b, 1e20) or not self.clear(p, b):
                     continue
                 prev[b], cost[b] = p, v
-                heappush(q, (v+dist(b, goal), v, b))
+                heappush(q, (v+estimate(b), v, b))
         if self.cache:
             self.component = start, tuple(cost)
         return None
 
 
-def astar(start, goal, blocks, step=50, radius=205, *, simplify=True):
-    """Plan in mm against (x, y, radius) obstacles. Use simplify=False for raw A*."""
-    return _Roadmap(blocks, step, radius).path(start, goal, simplify=simplify)
+def astar(start, goal, blocks, step=50, radius=205, *, simplify=True,
+          yaw=0., timing=DEFAULT_TIMING, slip=Slip()):
+    """World mm, fixed yaw in radians. timing=None restores the V4.1 distance metric."""
+    metric = timing.metric(yaw, slip) if timing is not None else None
+    return _Roadmap(blocks, step, radius).path(start, goal, simplify=simplify, metric=metric)
 
 
-def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pair=False, *, baseline=False):
+def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pair=False, *,
+               baseline=False, yaw=None, timing=DEFAULT_TIMING, slip=Slip()):
     """Rank straight pushes by an optimistic score/time bound, before A*."""
+    if baseline:
+        timing = None
+    if yaw is not None and not isfinite(yaw):
+        raise ValueError('invalid heading')
     if team not in ('red', 'white'):
         raise ValueError('team')
     if not isfinite(seconds) or seconds <= 0:
@@ -168,7 +225,20 @@ def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pai
             if any(distance_to_segment(t['xy'], r['stage'], goal) < 168
                    for i,t in enumerate(tokens) if i not in group):
                 continue
-            eta = dist(pos, r['stage'])/300 + r['distance']/160 + 2.0
+            if timing is None:
+                eta = dist(pos, r['stage'])/300 + r['distance']/160 + 2.0
+            else:
+                # The lower bound must allow either turn order. Never combine
+                # different headings on individual edges without paying a turn.
+                dx, dy = r['stage'][0]-pos[0], r['stage'][1]-pos[1]
+                approaches = timing.approaches(yaw, r['yaw'], slip)
+                heading, turn_at, direct = min(approaches, key=lambda a: a[2](dx, dy))
+                travel_s = direct(dx, dy)
+                turn_s = timing.turn_seconds(yaw, r['yaw'])
+                push_s = timing.push_seconds(r['distance'], slip)
+                eta = travel_s + turn_s + push_s + SETUP_S
+                r.update(travel_yaw=heading, turn_at=turn_at, travel_s=travel_s,
+                         turn_s=turn_s, push_s=push_s, setup_s=SETUP_S)
             if eta > seconds:
                 continue
             if baseline:
@@ -188,31 +258,45 @@ def candidates(team, pos, tokens, seconds, golden=False, opponents=(), allow_pai
 
 
 def choose(team, pos, tokens, seconds, opponents=(), golden=False, allow_pair=False, yaw=None,
-           *, baseline=False, simplify=True):
-    """Use simplify=False for V4.0 paths. The V3.1 baseline always keeps raw paths."""
-    if yaw is not None and not isfinite(yaw):
-        raise ValueError('invalid heading')
+           *, baseline=False, simplify=True, timing=DEFAULT_TIMING, slip=Slip()):
+    """Use timing=None for V4.1. baseline=True preserves all V3.1 assumptions."""
+    if baseline:
+        timing = None
     opponents = tuple(opponents)
-    plans = candidates(team, pos, tokens, seconds, golden, opponents, allow_pair, baseline=baseline)
+    plans = candidates(team, pos, tokens, seconds, golden, opponents, allow_pair,
+                       baseline=baseline, yaw=yaw, timing=timing, slip=slip)
     if not plans:
         return None
     grid = _Roadmap([*opponents, *((*t['xy'], 34) for t in tokens)], cache=not baseline)
     best = None
     for opt in (plans[:5] if baseline else plans):
-        # The direct distance underestimates travel. Turns and detours cannot
-        # improve this bound. Do not discard a reachable sixth option.
+        # The direct time underestimates travel even with anisotropic speed.
+        # Do not discard a reachable sixth option.
         if not baseline and best and opt['value'] < best['value']-1e-12:
             break
-        turn = abs(remainder(opt['yaw']-yaw, 2*pi))/.9 if yaw is not None else pi/.9
-        lower = opt['eta'] + turn
+        if timing is None:
+            turn = abs(remainder(opt['yaw']-yaw, 2*pi))/.9 if yaw is not None else pi/.9
+            lower = opt['eta'] + turn
+        else:
+            lower = opt['eta']
         if not baseline and (lower > seconds or (best and opt['merit']/lower < best['value']-1e-12)):
             continue
         # Only simplify travel to the staging point, before scoring its ETA.
-        path = grid.path(pos, opt['stage'], simplify=simplify and not baseline)
-        if not path:
-            continue
-        walk = sum(dist(a, b) for a,b in zip(path, path[1:]))
-        eta = opt['eta'] + (walk-dist(pos, opt['stage']))/300 + turn
+        if timing is None:
+            path = grid.path(pos, opt['stage'], simplify=simplify and not baseline)
+            if not path:
+                continue
+            walk = sum(dist(a, b) for a,b in zip(path, path[1:]))
+            eta = opt['eta'] + (walk-dist(pos, opt['stage']))/300 + turn
+        else:
+            choices = tuple(timing.approaches(yaw, opt['yaw'], slip))
+            result = grid.timed_path(pos, opt['stage'], [c[2] for c in choices], simplify=simplify)
+            if result is None:
+                continue
+            path, travel_s, index = result
+            heading, turn_at, _ = choices[index]
+            eta = travel_s + opt['turn_s'] + opt['push_s'] + opt['setup_s']
+            opt = dict(opt, travel_s=travel_s, travel_yaw=heading, turn_at=turn_at)
         if eta <= seconds and (best is None or opt['merit']/eta > best['value']):
             best = dict(opt, path=path, eta=eta, value=opt['merit']/eta)
     return best
