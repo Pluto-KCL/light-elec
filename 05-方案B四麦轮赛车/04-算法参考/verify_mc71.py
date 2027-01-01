@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 
 from present71 import FOLDERS,plans,check_plan
-from sim6 import batch,series71 as series,stats71,results71 as results
+from sim6 import batch,series71 as series,stats71,results71 as results,dual71
 from sim6.match71 import assess
 from sim6.scenarios import blocks
 
@@ -46,12 +46,16 @@ def verify(root,replay=False,prefix='',expected=None):
     if expected is not None:
         check(selection==results.representative(rows),'验收样例选择规则不符')
     item=results.payload(stats,rows,selection,prefix)
+    dual=dual71.build(root,rows,selection)
+    if dual:
+        item['dual']=dual71.DUAL
+        files[dual71.DUAL]=dual
     files.update({results.HOME:results.report([dict(item,prefix='')]),
                   results.REPLAYS:batch.encode(selection)})
     for name,body in files.items():
         check((root/name).read_bytes()==body,'重新汇总不一致 '+name)
     hashes=json.loads((root/results.FINGERPRINTS).read_bytes())
-    approved={'manifest.json','games.jsonl.gz',*results.FILES,
+    approved={'manifest.json','games.jsonl.gz',*files,
               *('回放/'+k+'.html' for k in selection)}
     check(set(hashes)==approved,'校验清单范围不符')
     for name in approved:

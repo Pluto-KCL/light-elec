@@ -4,7 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
-from . import batch,series71 as series,stats71
+from . import batch,series71 as series,stats71,dual71,diagnosis71
 from .drive import controller
 from .match71 import NAMES
 from .results70 import safe_json
@@ -17,9 +17,10 @@ GAMES='对局明细.csv'
 PAIR='配对差异.csv'
 ERRORS='预测误差.csv'
 ARMS='分组统计.csv'
+SPLITS='阵营与观测延时.csv'
 REPLAYS='回放索引.json'
 FINGERPRINTS='结果校验.json'
-FILES=(SUMMARY,GAMES,PAIR,ERRORS,ARMS,HOME,REPLAYS)
+FILES=(SUMMARY,GAMES,PAIR,ERRORS,ARMS,HOME,REPLAYS,SPLITS)
 LABEL={'guard':'7.0 / 混合','rival':'7.1 / 混合','guard62':'7.0 / 联合',
        'rival62':'7.1 / 联合','head':'7.1 / 7.0','guard1':'7.0 / 单推',
        'rival1':'7.1 / 单推','guardFlat':'7.0 / 无侧翼','rivalFlat':'7.1 / 无侧翼',
@@ -86,15 +87,15 @@ def files(meta,rows,summary):
                 errors.append([w,e['mode'],LABELS.get(e['mode'],'全部'),e['horizon'],e['n'],
                                e['intent'],e['cv'],e['gap'],*(e['by_seed'] or [None]*3)])
     return {SUMMARY:batch.encode(summary),GAMES:csv_bytes(game_rows(rows)),
-            PAIR:csv_bytes(pairs),ERRORS:csv_bytes(errors),ARMS:csv_bytes(arms)}
+            PAIR:csv_bytes(pairs),ERRORS:csv_bytes(errors),ARMS:csv_bytes(arms),
+            SPLITS:csv_bytes(diagnosis71.csv_rows(diagnosis71.breakdown(rows)))}
 
 
 def representative(rows):
     """Deterministic *illustrations* including a loss. Never infer rates from them."""
-    out={}
+    out=dual71.select(rows)
     first=min(r['width'] for r in rows)
     rs=[r for r in rows if r['width']==first]
-    seen={r['case']:r for r in rs}
     def add(r,reason):
         if r is not None:
             out.setdefault(r['case'],reason)
@@ -113,12 +114,6 @@ def representative(rows):
         a=get('rival')
         add(max(a,key=lambda q:count(q,'evade'),default=None),'提前退出通道')
         add(next((q for q in a if q['stats']['contacts']),None),'仍有接触')
-        pairs=[(r,seen.get(r['case'].replace('-rival-','-guard-'))) for r in a]
-        pairs=[(r,b) for r,b in pairs if b and r['winner']==r['side'] and b['winner']!=r['side']]
-        if pairs:
-            r,b=min(pairs,key=lambda q:abs(net(q[0])-net(q[1])))
-            add(b,'同局混合对手 · 7.0')
-            add(r,'同局混合对手 · 7.1')
         add(max(get('rival62'),key=lambda q:count(q,'saved_push'),default=None),'对联合策略 · 恢复推送')
     for w in sorted({q['width'] for q in rows}-{first}):
         add(next((q for q in rows if q['width']==w and q['variant']=='head'),None),f'{w} mm 直接对决')
@@ -153,7 +148,7 @@ def report(items):
 
 def payload(summary,rows,cases,prefix=''):
     return dict(summary=summary,rows=[compact(r) for r in rows],
-                examples=cases,prefix=prefix)
+                examples=cases,prefix=prefix,diagnosis=diagnosis71.breakdown(rows))
 
 
 def digest(data):
@@ -165,7 +160,9 @@ def publish(folder,examples=None,*,prefix=''):
     meta,rows=series.load(folder)
     stats=stats71.summary(meta,rows)
     content=files(meta,rows,stats)
-    selected=representative(rows) if examples is None else examples
+    # The index uses canonical JSON. Keep example and dual-scene order fixed
+    # when a report is rebuilt in another process from that sorted index.
+    selected=dict(sorted((representative(rows) if examples is None else examples).items()))
     item=payload(stats,rows,selected,prefix)
     content.update({REPLAYS:batch.encode(selected), HOME:report([dict(item,prefix='')])})
     if selected:
@@ -176,6 +173,11 @@ def publish(folder,examples=None,*,prefix=''):
             if target.exists() and target.read_bytes()!=page:
                 raise ValueError('保留已有不同回放，请换目录 '+code)
             batch.write_atomic(target,page)
+    dual=dual71.build(folder,rows,selected)
+    if dual:
+        item['dual']=dual71.DUAL
+        content[dual71.DUAL]=dual
+        content[HOME]=report([dict(item,prefix='')])
     hashes={n:digest((folder/n).read_bytes()) for n in ('manifest.json','games.jsonl.gz')}
     for name,body in content.items():
         batch.write_atomic(folder/name,body)
