@@ -1,0 +1,105 @@
+"""RDK X5 integration. One vision producer, one serialized control consumer.
+
+This module never opens a serial port or arms the car. The application owns the
+latest-only queue, real timestamps, interlocks, collision checks and UART write.
+"""
+from dataclasses import dataclass
+import math
+
+from feedback import MAX_FRAME_MS, PositionLoop, Reports, prepare_floor
+from localize import at_time, wall_observations
+from planner import world
+from protocol import telemetry
+from replay import Tracks
+
+
+@dataclass(frozen=True)
+class Frame:
+    exposure_ms: float
+    tokens: list
+    state: dict
+    robots: list
+    floor: object
+
+
+def process_frame(pipe, image, exposure_ms, *, walls=True):
+    """Vision worker. The exposure timestamp must precede processing and use host monotonic time."""
+    if not math.isfinite(exposure_ms):
+        raise ValueError('invalid exposure timestamp')
+    tokens = pipe.infer(image)
+    floor = prepare_floor(pipe, image) if walls else None
+    return Frame(exposure_ms, tokens, dict(pipe.vision.status), list(pipe.vision.robots), floor)
+
+
+class VehicleLink:
+    """All methods on this object run on a single control thread; reset on local re-arm."""
+    def __init__(self, team, wall_profile=None, *, tx_ms):
+        if team not in ('red', 'white'):
+            raise ValueError('set the local team')
+        self.team = team
+        self.loop = PositionLoop(wall_profile, tx_ms)
+        self.stream = Reports()
+        self.tracker = Tracks()
+        self.objects = []
+        self.opponents_body = []
+        self.opponents_world = []
+        self.status = {}
+
+    def feed(self, data, newest_sample_ms):
+        """Receive raw UART chunks. newest_sample_ms is the calibrated sample time of
+        the last complete report in this chunk. Backdate preceding reports from MCU ticks.
+        For independent hardware stamps use loop.report(raw, sample_ms) per report.
+        """
+        frames = self.stream.feed(data)
+        if not frames:
+            return 0
+        ticks = [telemetry(b)['ms'] for b in frames]
+        count = 0
+        for b, tick in zip(frames, ticks):
+            offset = (ticks[-1]-tick) & 0xffffffff
+            if offset <= 600 and self.loop.report(b, newest_sample_ms-offset):
+                count += 1
+        return count
+
+    def accept(self, frame, now_ms):
+        """Accept the latest processed frame when telemetry brackets its exposure.
+        If still waiting for the next pose, retain this frame only until a newer one arrives.
+        """
+        t = frame.exposure_ms
+        if (not math.isfinite(now_ms) or not 0 <= now_ms-t <= MAX_FRAME_MS-self.loop.tx_ms
+                or t <= self.loop.last_t or not self.loop.armed or self.loop.stopped):
+            return False
+        pose = at_time(list(self.loop.poses), t)
+        if pose is None:
+            return False
+        obs = []
+        if self.loop.profile and frame.floor is not None:
+            floor, valid, lines = frame.floor
+            obs = wall_observations(floor, valid, pose, self.loop.profile, lines)
+        if not self.loop.observe_verified(t, obs, frame.tokens):
+            return False
+        self.objects = self.tracker.update(t, pose, frame.tokens)
+        self.opponents_body = frame.robots
+        self.opponents_world = [world(pose, (r['x_mm'], r['y_mm'])) for r in frame.robots]
+        self.status = dict(frame.state, t_ms=t, pose=pose, walls=sorted({o[0] for o in obs}),
+                           correction_reason=self.loop.gate.reason, scene_checked=False)
+        return True
+
+    def _expected(self, uid):
+        pose = self.loop.frame_pose
+        if pose is None:
+            return None
+        target = next((o for o in self.objects if o['uid'] == uid and o['team'] == self.team
+                       and o['last_seen_ms'] == self.loop.frame_t), None)
+        if target is None:
+            return None
+        dx, dy = target['xy'][0]-pose[0], target['xy'][1]-pose[1]
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        return (dx*c+dy*s, -dx*s+dy*c)
+
+    def packet(self, now_ms, target, *, permitted=False, approach_uid=None):
+        """Only the caller's safety supervisor can permit motion. No default drive.
+        Pass a confirmed own-side track id in the final approach. Lost lock => zero twist.
+        """
+        approach = None if approach_uid is None else (self.team, self._expected(approach_uid))
+        return self.loop.packet(now_ms, target, permitted=permitted, approach=approach)

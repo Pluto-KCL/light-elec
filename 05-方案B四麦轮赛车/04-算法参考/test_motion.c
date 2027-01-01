@@ -10,7 +10,56 @@ static Config testcfg(void){
 }
 static uint8_t data[21]={165,178,1,0,2,44,1,56,255,144,1,0,0,0,0,0,0,40,0,170,187};
 static void update(uint16_t seq){put16(data+2,seq);put16(data+19,crc16(data,19));}
-int main(void){
+/* Optional host-only, line oriented simulation. Each request is one hex-encoded
+   V2 command. Return a real F407 report followed by simulated ground truth.
+   Duplicate frames, sequence echo and CRC are exercised across the language boundary. */
+static int bridge(void){
+ Config cfg=testcfg();
+ Car car;uint16_t counts[4]={0};
+ Vec actual={1.0f,.5f,0};
+ float wheel[4]={0},fraction[4]={0};
+ if(!arm(&car,cfg,(Vec){1.020f,.485f,.030f},counts,0))return 1;
+ unsigned now=0;
+ for(;;){
+  uint8_t telemetry[17],request[21];
+  report(&car,telemetry);
+  for(int i=0;i<17;i++)printf("%02x",telemetry[i]);
+  printf(" %.6f %.6f %.8f\n",actual.x*1000,actual.y*1000,actual.w);
+  fflush(stdout);
+  char line[64];
+  if(!fgets(line,sizeof line,stdin))return 0;
+  if(strcspn(line,"\r\n")!=42)return 2;
+  for(int i=0;i<21;i++){
+   unsigned byte;
+   if(sscanf(line+2*i,"%2x",&byte)!=1)return 3;
+   request[i]=(uint8_t)byte;
+  }
+  if(!receive(&car,request,21,now))return 4;
+  Vec after=car.pose;
+  if(receive(&car,request,21,now)||after.x!=car.pose.x||after.y!=car.pose.y||after.w!=car.pose.w)return 5;
+  for(int j=0;j<10;j++){
+   Vec vel=forward(cfg,wheel);
+   /* Fixed artificial slip and gyro bias. No real vehicle measurements. */
+   float vx=.92f*vel.x, vy=.78f*vel.y, mid=actual.w+vel.w*DT*.5f;
+   actual.x+=DT*(vx*cosf(mid)-vy*sinf(mid));
+   actual.y+=DT*(vx*sinf(mid)+vy*cosf(mid));
+   actual.w=wrap(actual.w+vel.w*DT);
+   for(int i=0;i<4;i++){
+    fraction[i]+=wheel[i]*DT*cfg.cpr[i]/TAU;
+    int n=(int)roundf(fraction[i]);fraction[i]-=n;counts[i]=(uint16_t)(counts[i]+n);
+   }
+   now+=2;
+   Outputs out=step(&car,counts,vel.w+.003f,now,true);
+   if(!out.stby)return 6;
+   for(int i=0;i<4;i++){
+    Pins p=out.motor[i];
+    wheel[i]+=.08f*((p.in1-p.in2)*p.pwm*cfg.free_rad[i]-wheel[i]);
+   }
+  }
+ }
+}
+int main(int argc,char **argv){
+ if(argc==2&&strcmp(argv[1],"--bridge")==0)return bridge();
  Config cfg=testcfg();Car car;uint16_t q[4]={65532,1,0,0};
  assert(!arm(&car,(Config){0},(Vec){0},q,0));
  assert(arm(&car,cfg,(Vec){0},q,0));

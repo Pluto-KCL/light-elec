@@ -29,10 +29,13 @@ def team(crop):
         return 'unknown'
     return 'red' if red>white else 'white'
 
-def detect(bev):
+def detect(bev,origin=None):
     """1 px/mm top plane. Separate touching disks by local inscribed-circle peaks.
     Ambiguous or clipped disks are rejected. Input must exclude the robot itself."""
-    if bev.shape!=(H,W,3):raise ValueError("bad BEV size")
+    if origin is None and bev.shape!=(H,W,3):raise ValueError("bad BEV size")
+    u0,v0=origin or (0,0)
+    rows,cols=bev.shape[:2]
+    if u0<0 or v0<0 or u0+cols>W or v0+rows>H:raise ValueError('bad BEV crop')
     gray=cv.cvtColor(bev,cv.COLOR_BGR2GRAY)
     dark=cv.inRange(gray,0,86)
     contours=cv.findContours(dark,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)[-2]
@@ -50,15 +53,16 @@ def detect(bev):
         peaks=sorted(zip(dt[ys,xs],xs,ys),reverse=True)
         for r,px,py in peaks[:128]:
             u,v=int(px+x-2),int(py+y-2)
-            if not (36<=u<W-36 and 36<=v<H-36):continue
-            if any(math.hypot(H-v-z['x_mm'],W//2-u-z['y_mm'])<56 for z in result):continue
+            if not (36<=u<cols-36 and 36<=v<rows-36):continue
+            xm,ym=H-v-v0,W//2-u-u0
+            if any(math.hypot(xm-z['x_mm'],ym-z['y_mm'])<56 for z in result):continue
             # Black rim and at least some light background. Reject long bars.
             shade=dark[v-36:v+37,u-36:u+37]>0
             # White glyphs have a bright decorative ring inside the actual black rim.
             if shade[(rho>=.90*r)&(rho<=1.00*r)].mean()<.60:continue
             if shade[(rho>=r+2)&(rho<=r+5)].mean()>.60:continue
             crop=bev[v-36:v+37,u-36:u+37]
-            result.append(dict(x_mm=H-v,y_mm=W//2-u,team=team(crop),diameter_mm=round(float(r*2),1)))
+            result.append(dict(x_mm=xm,y_mm=ym,team=team(crop),diameter_mm=round(float(r*2),1)))
     return sorted(result,key=lambda z:z['x_mm'])
 class Projector:
     """Cache lens+plane remaps at one fixed gimbal pose; rebuild if optics or angle changes."""
@@ -67,12 +71,24 @@ class Projector:
         k=np.asarray(cfg['K'],float);d=np.asarray(cfg['D'],float)
         mx,my=cv.initUndistortRectifyMap(k,d,None,k,self.size,cv.CV_32FC1)
         self.maps={}
+        self.k,self.d=k,d
+        self.homographies={}
+        self.valid={}
         for name in planes:
             matrix=homography(cfg[name])
+            self.homographies[name]=matrix
             u,v=[cv.warpPerspective(m,matrix,(W,H),borderValue=-10000) for m in (mx,my)]
             mask=(u<0)|(v<0)|(u>=self.size[0]-1)|(v>=self.size[1]-1)
             u[mask]=v[mask]=-100
+            self.valid[name]=(~mask).astype(np.uint8)
             self.maps[name]=cv.convertMaps(u,v,cv.CV_16SC2)
+    def raw_to_body(self,points,plane='points17'):
+        """Raw (distorted) sensor pixels -> body millimetres. Never feed letterbox pixels."""
+        a=np.asarray(points,dtype=np.float64).reshape(-1,1,2)
+        if not len(a) or not np.isfinite(a).all():raise ValueError('bad raw pixels')
+        rays=cv.undistortPoints(a,self.k,self.d,P=self.k)
+        uv=cv.perspectiveTransform(rays,self.homographies[plane])[:,0,:]
+        return np.column_stack((H-uv[:,1],W/2-uv[:,0]))
     def warp(self,frame,plane='points17'):
         if frame.shape[1::-1]!=self.size:raise ValueError("calibration resolution mismatch")
         return cv.remap(frame,*self.maps[plane],cv.INTER_LINEAR,borderValue=(210,210,210))

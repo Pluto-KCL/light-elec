@@ -27,7 +27,7 @@ def camera():
     assert max(check(pts))<1e-5
     bad(v.homography,pts[:5])
     cfg=dict(size_wh=[v.W,v.H],K=[[700,0,600],[0,700,550],[0,0,1]],D=[0]*5,points17=pts,points0=pts)
-    pipe=Pipeline(cfg)
+    pipe=Pipeline(cfg,cv_only=True)
     assert {z['team'] for z in pipe.infer(good)}=={'red','white'}
     bad(pipe.infer,good[:100])
     # Independently simulated perspective mapping with withheld targets.
@@ -108,7 +108,7 @@ def glyphs(pdf):
     pts=[[u,i,v.H-i,v.W//2-u] for u in [100,600,1100] for i in [100,550,950]]
     cfg=dict(size_wh=[v.W,v.H],K=[[700,0,600],[0,700,550],[0,0,1]],D=[0]*5,points17=pts,points0=pts)
     frame=np.full((v.H,v.W,3),210,np.uint8)
-    pipeline=Pipeline(cfg,max_labels=14)
+    pipeline=Pipeline(cfg,cv_only=True,max_labels=14)
     passed=0
     for angle in range(2,360,15):
         for j,(_,_,_,img) in enumerate(items):
@@ -128,7 +128,7 @@ def glyphs(pdf):
             assert 0<=i<14 and i not in seen
             assert (token['team'],token['label'],token['points'])==items[i][:3],(angle,token,i)
             seen.add(i);passed+=1
-    team_pipe=Pipeline(cfg,team='white')
+    team_pipe=Pipeline(cfg,cv_only=True,team='white')
     visited=set()
     for _ in range(6):
         det=team_pipe.infer(frame)

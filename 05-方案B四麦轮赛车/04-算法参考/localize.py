@@ -7,11 +7,14 @@ import numpy as np
 from vision import W,H
 from planner import world
 WALLS={'E':(0,1500),'W':(0,-1500),'N':(1,1000),'S':(1,-1000)}
-def segments(floor):
+def segments(floor, valid=None):
     gray=cv.cvtColor(floor,cv.COLOR_BGR2GRAY)
-    lines=cv.HoughLinesP(cv.Canny(gray,55,140),1,math.pi/360,65,minLineLength=230,maxLineGap=26)
+    edges=cv.Canny(gray,55,140)
+    if valid is not None:
+        edges[cv.erode(valid,np.ones((5,5),np.uint8))==0]=0
+    lines=cv.HoughLinesP(edges,1,math.pi/360,65,minLineLength=230,maxLineGap=26)
     if lines is None:return []
-    return [((H-int(v1),W//2-int(u1)),(H-int(v2),W//2-int(u2))) for u1,v1,u2,v2 in lines[:,0]]
+    return [((H-int(v1),W//2-int(u1)),(H-int(v2),W//2-int(u2))) for u1,v1,u2,v2 in np.asarray(lines).reshape(-1,4)]
 def residual(pose,observations):
     """Each item: ('E'|'W'|'N'|'S', (x1,y1),(x2,y2)), body axes at observation time.
     With one wall, only its normal coordinate and yaw can be corrected."""
@@ -65,3 +68,55 @@ def laser_line(points):
     if len(pts)<12:return None
     u=(pts-origin)@vt[0];a=origin+min(u)*vt[0];b=origin+max(u)*vt[0]
     return (tuple(a),tuple(b)) if math.dist(a,b)>=220 else None
+
+def wall_observations(floor, valid, pose, profile, lines=None):
+    """Conservative wall/ground association, using measured BGR patches on both sides.
+
+    Each configured wall requires its own measured outside (vertical face) colour.
+    Samples at two depths reject thin printed lines. Disabled if references are absent.
+    """
+    if not profile or not profile.get('walls'):
+        return []
+    if floor.shape != (H, W, 3) or valid.shape != (H, W):
+        raise ValueError('wall observation needs points0 image and mask')
+    floor_color = np.asarray(profile['floor_bgr'], dtype=float)
+    tol = float(profile['tolerance'])
+    if not 0 < tol <= 80 or floor_color.shape != (3,) or not np.isfinite(floor_color).all():
+        raise ValueError('check floor colour/tolerance')
+    refs = {}
+    for name, value in profile['walls'].items():
+        col = np.asarray(value, dtype=float)
+        if name not in WALLS or col.shape != (3,) or not np.isfinite(col).all():
+            raise ValueError('check wall reference')
+        if np.max(np.abs(col-floor_color)) > 2*tol:
+            refs[name] = col
+    if not refs:
+        return []
+    yaw = pose[2]
+    verified = []
+    if lines is None:
+        lines = segments(floor, valid)
+    for name, a, b in candidates_near_walls(pose, lines):
+        if name not in refs:
+            continue
+        axis, ref = WALLS[name]
+        tangent_limit = (1000, 1500)[axis]
+        if any(abs(world(pose, point)[1-axis]) > tangent_limit+80 for point in (a, b)):
+            continue
+        phi = axis*math.pi/2 - yaw
+        normal = np.array([math.cos(phi), math.sin(phi)]) * math.copysign(1, ref)
+        # Sample 16 cross-sections, both near and far enough to reject a narrow stripe.
+        offsets = np.array([-36, -16, 16, 36], dtype=float)
+        p = np.linspace(a, b, 20)[2:-2, None, :] + normal*offsets[None, :, None]
+        u = np.rint(W/2-p[:, :, 1]).astype(int)
+        v = np.rint(H-p[:, :, 0]).astype(int)
+        inside = ((u >= 0) & (u < W) & (v >= 0) & (v < H)).all(axis=1)
+        u, v = u[inside], v[inside]
+        available = valid[v, u].astype(bool).all(axis=1)
+        if available.sum() < 13:
+            continue
+        reference = np.stack([floor_color, floor_color, refs[name], refs[name]])
+        colors = floor[v[available], u[available]]
+        if (np.abs(colors-reference).max(axis=(1, 2)) <= tol).sum() >= 13:
+            verified.append((name, a, b))
+    return verified
