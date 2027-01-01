@@ -99,6 +99,11 @@ def check(row):
 def game(key,profile,dll,keep=False):
     block,seed,width,variant,side = key
     cls = {'staged':FirstLaneMatch,'solo':StationaryMatch}.get(variant,MeasuredMatch)
+    if variant not in NAMES:
+        from .match62 import JointMatch, PAIRS
+        if variant not in PAIRS:
+            raise ValueError('未知比赛策略')
+        cls=JointMatch
     args = params(seed,profile),dll,width,variant,side
     match = cls(*args)
     try:
@@ -141,7 +146,7 @@ def write_atomic(path,body):
     tmp.replace(path)
 
 
-def run(folder,meta,jobs=4,resume=False,reference=None):
+def run(folder,meta,jobs=4,resume=False,reference=None,*,reuse_flat=False):
     """Keep the SQLite checkpoint for interruption. A gzip is the portable result."""
     if not 1<=jobs<=32:
         raise ValueError('并行数应为 1 … 32')
@@ -178,7 +183,8 @@ def run(folder,meta,jobs=4,resume=False,reference=None):
                 raise ValueError("参照批次条件不同")
             with db:
                 for ref in baseline:
-                    if ref["case"] in lookup and ref["variant"]=="auto":
+                    if ref["case"] in lookup and (ref["variant"]=="auto" or
+                                                  (reuse_flat and ref["variant"]=="flat")):
                         db.execute("insert or ignore into results values (?,?)",
                                    (ref["case"],zlib.compress(encode(ref))))
             del baseline

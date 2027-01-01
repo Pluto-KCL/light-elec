@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V6.2 · 多棋联合推送对照</title>
+<style>
+:root{--ink:#153338;--bg:#eff4f1;--quiet:#566f71;--line:#d9e3de;--green:#006e5c;--copper:#984b2a}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.65 "Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink);background:var(--bg)}
+main{max-width:1260px;margin:auto;padding:22px 24px}
+header,.flex,.filters,.links{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header,.flex{justify-content:space-between}
+header{margin:0 0 16px}header b{letter-spacing:.06em}
+a{color:var(--green);text-decoration:none;font-weight:bold}a:hover{text-decoration:underline}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,3vw,34px);letter-spacing:.01em}
+h2{font-size:19px;margin:3px 0 8px}h3{font-size:15px;margin:12px 0 4px}p{margin:5px 0 10px}
+small,.sub,footer{color:var(--quiet);font-size:12px}
+section,.hero{border-radius:14px;padding:20px 24px;background:white;border:1px solid var(--line);margin-bottom:16px;min-width:0}
+.hero{color:white;background:#113c40;border:0;padding:25px 28px}
+.hero p,.hero .sub{color:#c5e2da}.hero b{color:#95ead4}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:15px;margin:15px 0 3px}
+.tiles div{padding-left:17px;border-left:1px solid #427274}
+.tiles strong{display:block;font:700 31px/1.4 Consolas,monospace}
+.tiles em{font-size:12px;font-style:normal;color:#c5e2da}
+.panes{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+select,input,button{font:inherit;border-radius:7px;padding:6px 10px;border:1px solid #bccfca;background:white;color:var(--ink)}
+button,select{cursor:pointer}input{width:88px}
+button{color:var(--green);font-weight:700}
+button.sel{background:#036e5e;color:white;border-color:#036e5e}
+a:focus-visible,select:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #d69147;outline-offset:2px}
+.eyebrow{font-size:12px;color:var(--green);font-weight:bold;letter-spacing:.07em}
+#widths{display:flex;gap:6px;flex-wrap:wrap}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{padding:9px 10px;text-align:right;border-bottom:1px solid #e3ece8}
+th{color:var(--quiet);font-size:12px;font-weight:500;background:#f5f8f7}
+th:first-child,td:first-child{text-align:left}
+.focus{background:#e5f5eb;color:#065448;font-weight:600}
+.note{background:#eef6f2;padding:9px 13px;border-radius:8px;color:#2a5455;margin-top:12px;font-size:13px}
+.label{display:flex;justify-content:space-between;gap:10px;margin:13px 0 4px}
+.line{display:flex;align-items:center;gap:12px;font-size:13px}
+.bar{flex:1;background:#edf1ee;border-radius:3px;overflow:hidden;height:10px}
+.bar i{display:block;height:100%;background:#07816c}
+.line.alt i{background:#9abbb5}.line b{min-width:54px;text-align:right}
+.diverge{display:grid;grid-template-columns:125px 1fr 65px;align-items:center;gap:12px;margin:15px 0 4px}
+.rail{height:16px;position:relative;background:#f1f5f3;border-radius:3px}
+.rail:before{position:absolute;content:"";width:1px;height:24px;top:-4px;background:#9fb8b2;left:50%}
+.rail span,.rail i{position:absolute;background:var(--green);height:4px;top:6px;border-radius:4px}
+.rail i{width:10px;height:10px;top:3px;margin-left:-5px;border-radius:50%}
+.diverge b{text-align:right}
+#trace,#games{margin-top:13px}
+#samples a{padding:7px 11px;border:1px solid var(--line);border-radius:7px}
+#samples:empty{display:none}
+footer{padding:3px 2px 18px}
+@media(max-width:865px){main{padding:12px}.panes{grid-template-columns:1fr;gap:0}.tiles{grid-template-columns:1fr 1fr}.tiles strong{font-size:24px}.hero,section{padding:16px}.filters,.links{gap:7px}header{gap:5px}.diverge{grid-template-columns:104px 1fr 53px;gap:5px}.tiles div{padding-left:9px}}
+</style>
+<main>
+<header><b>光电象棋　/　方案 B　 ·　V6.2</b><div id="meta" class="sub"></div></header>
+<div class="hero">
+<div class="sub" id="scope"></div>
+<h1 id="title">多棋联合推送对照</h1>
+<p id="headline"></p><div class="tiles" id="tiles"></div>
+</div>
+<section>
+<div class="flex"><div><div class="eyebrow">01　按布棋范围比较</div><h2>终场比分与对抗表现</h2></div><div id="widths"></div></div>
+<div class="scroll" id="overall"></div>
+<div id="expl" class="note"></div>
+</section>
+<div class="panes">
+<section>
+<div class="eyebrow">02　固定对手为原策略</div>
+<h2>联合策略比其他方案多赢多少分？</h2>
+<p class="sub">每一行计算联合策略减去该方案的净胜分差。点为均值，线段为按随机种子成组重抽的 95% 区间。正值有利于联合策略。</p>
+<div id="deltas"></div>
+<div class="note" id="deltaNote"></div>
+</section>
+<section><div class="eyebrow">03　进攻推送</div>
+<div class="flex"><h2>密堆里的收益与代价</h2><select id="measure" aria-label="推送范围"><option value="dense">局部密堆</option><option value="dense_later">密堆，排除首推</option><option value="attack">全部进攻</option><option value="later">所有后续进攻</option></select></div>
+<p class="sub">目标周围 100 mm 内至少有 3 枚其他棋子计为密堆。排除准备性短分堆。</p>
+<div id="pushes"></div><div class="note" id="pushNote"></div>
+</section>
+</div>
+<section>
+<div class="eyebrow">04　逐棋核对</div><div class="flex"><h2>预测带动的棋，后来进门了吗？</h2><select id="condition" aria-label="核验对阵"></select></div>
+<p class="sub">只统计真正进入联合扫推的动作。按棋子编号匹配，精确率为命中棋次除以预计棋次，召回率为命中棋次除以实际棋次。已知棋子身份，未使用识别模型。</p>
+<div id="quality" class="scroll"></div><div id="qualNote" class="note"></div>
+</section>
+<section>
+<div class="eyebrow">05　同一开局看两种选择</div>
+<div class="flex"><h2>逐局复盘</h2><div class="filters">
+<label>组号 <input id="block" type="number" value="1" min="1" step="1"></label>
+<select id="side" aria-label="参测车颜色"><option value="0">执红</option><option value="1">执白</option></select>
+<button id="prev">上一组</button><button id="next">下一组</button></div></div>
+<p class="sub" id="seed"></p>
+<div id="games" class="scroll"></div>
+<div class="flex" style="margin-top:16px"><h3>所选车局的每次推送</h3><select id="arm" aria-label="复盘对阵"></select></div>
+<div id="trace" class="scroll"></div>
+<div class="note" id="reproduce"></div>
+<div class="links" id="samples" style="margin-top:14px"></div>
+</section>
+<section><div class="eyebrow">06　数据与局限</div>
+<h2>下载明细</h2><div id="files" class="links"></div>
+<p id="reviewed" class="sub" style="margin-top:12px"></p>
+<p class="sub">V6.1 二维物理仿真。终场得分独立按位置判定，胜负包含加赛。推送期间经直接或连锁接触、净移至少 67 mm 且新进本方球门的己棋计为关联入门。关联分不能跨推次累加，同一进球可能同时受两车影响。模拟检测有全场覆盖，延迟、摩擦和滑移未经实车标定。</p></section>
+<footer>本页可离线使用，统计保留原始失败局。相同种子的两种颜色和所有推送作为一组，区间采用 3,000 次重抽。少于 10 组时仅列点估计。</footer>
+</main>
+<script type="application/json" id="raw">__STUDY__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const {stats:S,cases,samples}=JSON.parse($('raw').textContent);
+const M=S.meta, vars=M.variants;
+const fmt=(n,d=2)=>n==null?'—':Number(n).toFixed(d);
+const sign=(x,d=2)=>x==null?'—':(x>0?'+':'')+fmt(x,d);
+const pct=x=>x==null?'—':fmt(100*x,1)+'%';
+const ci=(vec,scale=1)=>!vec||vec[1]==null?'区间未估计':sign(scale*vec[1])+' ～ '+sign(scale*vec[2]);
+const nfmt=x=>x.toLocaleString('zh-CN');
+const name=v=>S.arms[v];
+const self=v=>name(v).split(' 对 ')[0];
+const table=(head,rows)=>'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+
+  rows.map(([values,focus])=>'<tr class="'+(focus?'focus':'')+'">'+values.map(t=>'<td>'+t+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const options=vs=>vs.map(v=>'<option value="'+v+'">'+name(v)+'</option>').join('');
+const fallback=vars.includes('joint')?'joint':vars[0];
+let width=M.widths.includes(440)?440:M.widths[0];
+const tab=()=>S.widths[width];
+const arms=()=>tab().arms;
+const card=(t,v,b)=>'<div>'+t+'<strong>'+v+'</strong><em>'+b+'</em></div>';
+const numid=xs=>xs==null?'—':xs.length?xs.map(k=>k+1).join(' / '):'无';
+const setContent=(id,text)=>{$(id).textContent=text};
+setContent('meta',nfmt(S.games)+' 场 · '+nfmt(S.actions)+' 次推送 · '+M.n+' 组种子 · '+(M.drive==='c'?'F407 控制内核':'简化底盘'));
+$('block').max=M.n;
+$('arm').innerHTML=options(vars);
+$('arm').value=fallback;
+for(const w of M.widths){
+ const b=document.createElement('button');b.textContent=w+' mm';b.value=w;
+ b.onclick=()=>{width=w;display()};$('widths').append(b);
+}
+function display(){
+ for(const b of $('widths').children){b.classList.toggle('sel',+b.value===width);b.setAttribute('aria-pressed',+b.value===width)}
+ const t=tab(), a=arms()[fallback], d=t.diffs['joint-flat'], u=arms().duel;
+ setContent('scope','开局布棋边长 '+width+' mm　/　'+(M.profile==='random'?'随机运动与感知参数':'标称运动与感知参数')+'　/　总种子 '+M.master);
+ setContent('title',name(fallback)+'，'+a.wins+' 胜 '+(a.n-a.wins)+' 负');
+ setContent('headline',d?'都面对原策略时，联合策略相对 flat 的平均净胜分变化为 '+sign(d.diff[0])+' 分，95% 区间 '+ci(d.diff)+'。':'同一随机组共享开局与物理参数。两方轮换颜色，得分取常规赛终场。');
+ $('tiles').innerHTML=card('参测车场均得分',fmt(a.mean),'对手 '+fmt(a.opp)+' 分')+
+  card('胜率',pct(a.win[0]),a.wins+' / '+a.n+' 个车局')+card('首推关联入门率',pct(a.first_success),'占道退出 '+pct(a.first_block))+
+  (u?card('直接对 flat 胜率',pct(u.win[0]),u.wins+' / '+u.n+' 场'):card('两车接触场次',pct(a.hit[0]),'单场平均 '+fmt(a.mean_contacts)+' 次'));
+ $('overall').innerHTML=table(['参测策略 / 对手','胜场','胜率','己方分','对方分','净胜分','首推成功','首推占道','车均推数','有接触场次'],vars.map(v=>{
+   const r=arms()[v];
+   return [[name(v),r.wins+' / '+r.n,pct(r.win[0]),fmt(r.mean),fmt(r.opp),sign(r.margin),pct(r.first_success),pct(r.first_block),fmt(r.attempts,1),pct(r.hit[0])],v==='joint'||v==='duel']
+ }));
+ setContent('expl','原策略自对抗的一场产生两条车局，胜率固定为 50%。有接触场次只表示两车发生过物理接触。'+(u?'联合策略直接对 flat 平均净胜 '+sign(u.margin)+' 分，95% 区间 '+ci(u.diff)+'。':''));
+ const lines=Object.entries(t.diffs).filter(([key])=>key.startsWith('joint-'));
+ const max=Math.max(1,...lines.flatMap(([,x])=>x.diff.map(z=>Math.abs(z))))*1.12;
+ $('deltas').innerHTML=lines.map(([k,d])=>{
+    const [v,l,h]=d.diff,x=50+50*v/max;
+    return '<div class="diverge"><span>'+self(k.slice(6))+'</span><div class="rail">'+(l==null?'':'<span style="left:'+(50+50*l/max)+'%;width:'+(50*(h-l)/max)+'%"></span>')+
+     '<i style="left:'+x+'%"></i></div><b>'+sign(v)+'</b></div><div class="sub" style="text-align:right">'+ci(d.diff)+'</div>'
+ }).join('');
+ setContent('deltaNote',d?'相对 flat，'+d.up+' 个车局的净胜分改善，'+d.equal+' 个不变，'+d.down+' 个下降。':'需在同一批次中加入 joint、flat 和 auto 才能完整配对。');
+ const profiles=vars.filter(v=>arms()[v].forecast.all);
+ const prev=$('condition').value;
+ $('condition').innerHTML=options(profiles);
+ if(profiles.includes(prev))$('condition').value=prev;
+ $('condition').disabled=!profiles.length;
+ pushPanel();verify();trace();
+ const reviewed=t.sensitivity?.omitted||[];
+ setContent('reviewed','全批次 '+Object.keys(S.reviewed).length+' 场进入停表额外复核。当前布棋档涉及 '+reviewed.length+' 组。'+
+    (t.sensitivity?.adjusted['joint-flat']?'整组排除后，相对 flat 估计净胜分差 '+sign(t.sensitivity.adjusted['joint-flat'][0])+' 分。':''));
+}
+function rate(n,x){return x? n/x:null}
+function pushPanel(){
+ const k=$('measure').value, ids=[fallback, ...['flat','auto'].filter(v=>v!==fallback&&vars.includes(v))];
+ const selected=ids.map(v=>arms()[v][k]);
+ const plots=[['每推关联分',r=>r.per,fmt],['一推至少两枚己棋入门',r=>rate(r.multi,r.n),pct],
+  ['带入异色棋',r=>rate(r.wrong,r.n),pct],['占道退出',r=>rate(r.wait_exit,r.n),pct]];
+ $('pushes').innerHTML=plots.map(([title,get,print])=>{
+   const values=selected.map(get),max=print===pct?1:Math.max(.1,...values)*1.04;
+   return '<div class="label"><b>'+title+'</b></div>'+values.map((v,i)=>'<div class="line '+(i?'alt':'')+'"><span style="width:100px">'+self(ids[i])+'</span><span class="bar"><i style="width:'+(100*v/max)+'%"></i></span><b>'+print(v)+'</b></div>').join('')
+ }).join('');
+ setContent('pushNote','推送次数按图中顺序为 '+selected.map(r=>r.n).join('、')+'。不同策略会遇到不同的局面。');
+}
+function verify(){
+ const f=arms()[$('condition').value]?.forecast;
+ const grouped={all:'全部',dense:'局部密堆',loose:'其他'};
+ $('quality').innerHTML=f?table(['范围','推数','带动精确率','带动召回率','入门精确率','入门召回率','预计分','关联分','平均绝对误差'],
+    Object.entries(f).map(([name,q])=>[[grouped[name],q.n,pct(q.moved.precision),pct(q.moved.recall),pct(q.owned.precision),pct(q.owned.recall),fmt(q.estimated),fmt(q.achieved),fmt(q.mae)],name==='dense'])):'当前批次无联合推送预测';
+ setContent('qualNote',f?'预测分是几何估计。预计入门 '+f.all.owned.predicted+' 棋次，实际关联入门 '+f.all.owned.actual+' 棋次，编号一致 '+f.all.owned.common+' 棋次。':'未使用联合估计的推送不参与核验。');
+}
+function trace(){
+ let b=Math.max(1,Math.min(M.n,Math.floor(+$('block').value||1))),side=+$('side').value;
+ $('block').value=b;$('prev').disabled=b===1;$('next').disabled=b===M.n;
+ const block=cases.filter(r=>r[0]===b&&r[1]===width&&r[3]===side);
+ setContent('seed','第 '+b+' 组　·　随机种子 '+block[0][5]+'　·　参测车执'+(side?'白':'红'));
+ $('games').innerHTML=table(['参测策略 / 对手','局次','比分','结果','两车接触','推送数','第一推'],block.map(r=>
+   [[name(r[2]),r[4],r[6]+' ∶ '+r[7],r[8]?'胜':'负',r[9],r[10].length,r[10].length? r[10][0][4]+' 分 · '+r[10][0][6]:'未推送'],r[2]===$('arm').value]));
+ const game=block.find(r=>r[2]===$('arm').value);
+ $('trace').innerHTML=game[10].length?table(['起推时间','主目标编号','邻棋数','预计己棋编号','实进己棋编号','预计分','关联分','误带编号','退出原因'],
+    game[10].map(r=>[[(r[0]/1000).toFixed(2)+' s',numid(r[1]),r[2],numid(r[7]),numid(r[3]),fmt(r[8],1),r[4],numid(r[5]),r[6]],false])):'本车未进入推送阶段。';
+ setContent('reproduce','复现当前场次可在 04-算法参考 目录执行 python -B mc62.py --out "本报告所在文件夹" --case '+game[4]+' --open。编号从 1 开始，横线代表该次没有联合预测。');
+}
+$('prev').onclick=()=>{$('block').value=+$('block').value-1;trace()};
+$('next').onclick=()=>{$('block').value=+$('block').value+1;trace()};
+for(const k of ['side','block','arm'])$(k).onchange=trace;
+$('measure').onchange=pushPanel;$('condition').onchange=verify;
+for(const s of samples){
+ const el=document.createElement('a');el.textContent='▶ '+s.title;el.href=s.href;$('samples').append(el);
+}
+for(const f of ['01-逐场成绩.csv','02-车局对照.csv','03-推送预测与实况.csv','04-策略汇总.csv','05-同对手配对差.csv','06-预测核验.csv','07-推送分阶段.csv','08-分阶段预测误差.csv','统计摘要.json']){
+ const a=document.createElement('a');a.textContent=f;a.href=f;a.download=f;$('files').append(a);
+}
+display();
+</script></html>
