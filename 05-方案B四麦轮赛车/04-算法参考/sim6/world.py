@@ -66,7 +66,7 @@ def make_puck(space, xy, cfg):
 
 
 class World:
-    def __init__(self, cfg, rnd=0):
+    def __init__(self, cfg, rnd=0, *, positions=None):
         self.cfg = cfg
         self.space = sp = pm.Space()
         sp.iterations = 24
@@ -79,7 +79,8 @@ class World:
             wall = pm.Segment(sp.static_body, (-1500, y), (1500, y), 0)
             sp.add(shape_props(wall, WALL, .6))
         self.cars = [make_car(sp, a, m/1000) for a, m in zip(STARTS, cfg.masses)]
-        points = drill() if cfg.scene=='drill' and not rnd else layout(cfg.seed,rnd)
+        points = positions if positions is not None else (
+            drill() if cfg.scene=='drill' and not rnd else layout(cfg.seed,rnd))
         self.pucks = [make_puck(sp, p, cfg) for p in points]
         self.by_body = {b:i for i, b in enumerate(self.pucks)}
         self.contacts = [set(), set()]

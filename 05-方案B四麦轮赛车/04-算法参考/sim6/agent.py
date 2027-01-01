@@ -78,6 +78,8 @@ class Observer:
 
 class Pilot:
     """Replan after each push. The dense-pile fallback is confined to this simulator."""
+    # V6.1 can disable only the lane ranking prior for a paired ablation.
+    lane_prior = True
     def __init__(self, cfg, i, golden, emit):
         self.i, self.cfg, self.golden = i, cfg, golden
         self.team = TEAMS[i]
@@ -145,12 +147,12 @@ class Pilot:
             finish = offset(goal,angle,-168.5)
             if not planner.legal(finish,196):
                 continue
-            lane = (1. if y*s>140 else .34 if y*s>0 else .15)
+            lane = (1. if y*s>140 else .34 if y*s>0 else .15) if self.lane_prior else 1.
             if self.failed.get(q['uid'],0)>now:
                 lane *= .07
             if other and planner.distance_to_segment(other[0][:2], stage, finish)<365:
                 lane *= .08
-            rank = lane*(q['points']**.62)*(1+min(235,abs(y))/245)
+            rank = lane*(q['points']**.62)*(1+min(235,abs(y))/245 if self.lane_prior else 1.)
             rank /= 350+dist(stage,pos)+dist(stage,finish)
             opts.append((-rank,q,stage,finish,angle))
         blocks = [(*q['xy'],34.) for q in tracks]

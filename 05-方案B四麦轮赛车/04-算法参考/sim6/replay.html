@@ -96,6 +96,9 @@ dialog{border:1px solid #bdd2d0;box-shadow:0 24px 70px #10273536;border-radius:1
 <script type="application/json" id="payload">__ARENA_JSON__</script>
 <script>
 'use strict';
+if(!document.getElementById('payload').textContent.trim().startsWith('{')){
+ document.querySelector('main').innerHTML='<section class="card meta"><h1>光电象棋 · 回放入口</h1><p>这个文件用于生成回放。请打开有对局数据的页面。</p><p><a href="../V6-示例/01-完整对抗.html">观看一次完整比赛</a>　<a href="../V6.1-实验结果/主试验/密集棋堆实验报告.html">查看密堆试验统计</a></p></section>';
+}else{
 const $=id=>document.getElementById(id), data=JSON.parse($('payload').textContent), F=data.frames, E=data.events, C=data.cfg, R=data.roster;
 const rotate=document.createElement('label');
 rotate.innerHTML='<input id="rotate" type="checkbox">棋子转角';
@@ -108,6 +111,13 @@ const label=i=>R[i][1]+' #'+String(i+1).padStart(2,'0'), pos=p=>(1500+p[0])+','+
 const stamps=F.map(f=>f.t+(f.round?120000+(f.round-1)*60000:0)), ticks=stamps.map((v,i)=>v+i*.0001);
 let idx=0, selected=-1, active=false, at=0, started=0, anchor=0, raf, shown=[], lastEvent=-1;
 $('summary').textContent=(C.scene==='drill'?'稀疏测试局':'双车对抗')+' · 种子 '+C.seed+' · 32 枚棋子';
+if(data.case){
+ const exp=data.case;
+ document.querySelector('.version').textContent=data.version;
+ const who=exp.variant==='auto'?'双方':names[exp.side];
+ $('summary').textContent=exp.width+' mm 布棋 · '+who+' '+exp.description+' · 种子 '+C.seed;
+ if(!['auto','solo'].includes(exp.variant)){C[exp.side?'white':'red']=exp.variant;policy[exp.variant]=exp.description}
+}
 $('engine').textContent=data.drive==='motion.c'?'F407 控制内核':'简化底盘';
 $('seek').max=end;
 $('telemetry').innerHTML=names.map((n,i)=> (i?'<hr>':'')+'<div class="tags split"><b class="'+cls[i]+'"><span class="dot"></span>'+n+'车</b><span id="phase'+i+'" class="pill"></span></div><div class="data"><div><small>车速 mm/s</small><b id="speed'+i+'"></b></div><div><small>偏差 mm</small><b id="err'+i+'"></b></div><div><small>图龄 ms</small><b id="age'+i+'"></b></div></div><div id="task'+i+'" class="sub"></div>').join('');
@@ -226,5 +236,18 @@ $('report').onclick=()=>{
  $('modal').showModal()
 };
 $('close').onclick=()=>$('modal').close();events();
+// Optional review link. Push numbers count one car's regulation pushes from 1.
+function visitPush(){
+ const q=new URLSearchParams(location.hash.slice(1));
+ if(!['red','white'].includes(q.get('side')))return;
+ const team=q.get('side')==='red'?0:1, n=Number(q.get('push'));
+ if(!Number.isInteger(n)||n<1)return;
+ const e=E.filter(x=>!x.round&&x.team===team&&x.kind==='push')[n-1];
+ if(!e)return;
+ $('filter').value='drive'; $('rate').value='1'; selected=e.ids[0]??-1;
+ events(); seek(e.frame);
+}
+window.addEventListener('hashchange',visitPush);visitPush();
+}
 </script>
 </html>

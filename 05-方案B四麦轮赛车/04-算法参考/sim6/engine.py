@@ -20,6 +20,8 @@ def pose(p):
 
 
 class Match:
+    world_factory = World
+
     def __init__(self, cfg, dll, progress=None):
         self.cfg, self.dll, self.progress = cfg,dll,progress
         self.events, self.frames, self.rounds = [],[],[]
@@ -92,7 +94,7 @@ class Match:
     def single(self, rnd):
         self.rnd, self.ms, self.epoch = rnd,0,0
         limit = GOLD if rnd else REGULAR
-        self.world = w = World(self.cfg,rnd)
+        self.world = w = self.world_factory(self.cfg,rnd)
         self.rng = [Random(self.cfg.seed*5003+i+rnd*41) for i in range(2)]
         self.stats = dict(contacts=0, wall_hits=[0,0], resets=0, lost=[0,0],
                           controllers=[{},{}], distance_mm=[0.,0.], max_error_mm=[0.,0.])
