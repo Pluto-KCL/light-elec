@@ -11,7 +11,7 @@ from bench71 import benchmark,summarize,SCENES
 from present71 import plans
 from sim6 import batch,series71,stats71,results71
 from sim6.scenarios import blocks
-from verify_mc71 import project
+from verify_mc71 import project,audit_pairs,audit_timing
 
 
 class Audit(unittest.TestCase):
@@ -55,6 +55,47 @@ class Audit(unittest.TestCase):
             self.assertLessEqual(s['p95_us'],s['p99_us'])
         with self.assertRaises(ValueError):
             benchmark(True)
+
+    def test_independent_score_audit(self):
+        meta=dict(master=70,n=10,variants=['rival','guard','rival62','guard62'])
+        rows=[]
+        for seed in blocks(meta['master'],meta['n']):
+            for i in (0,1):
+                for v in meta['variants']:
+                    score=[3,3]
+                    score[i]+=1+int(v.startswith('rival'))
+                    rows.append(dict(seed=seed,width=440,side=i,variant=v,config={},geometry={},
+                                pair=[v,'other'][::1-2*i],score=score,winner=i,
+                                reason='regular',stats={'contacts':0}))
+        common=dict(net=[1,1,1],win=[0,0,0],contact=[0,0,0])
+        data={'widths':[dict(width=440,comparisons={'common':common})]}
+        audit_pairs(meta,rows,data)
+        common['net'][1]=0
+        with self.assertRaisesRegex(ValueError,'区间'):
+            audit_pairs(meta,rows,data)
+        common['net'][1]=1
+        rows[0]['winner']=1
+        with self.assertRaisesRegex(ValueError,'胜方'):
+            audit_pairs(meta,rows,data)
+
+    def test_timing_order_and_values(self):
+        samples=[(name,i,i+1) for name in SCENES for i in range(20)]
+        with tempfile.TemporaryDirectory() as path:
+            d=Path(path)
+            (d/'summary.json').write_text(json.dumps(dict(summary=summarize(samples))),encoding='utf8')
+            def write():
+                with (d/'samples.csv').open('w',newline='',encoding='utf8') as f:
+                    csv.writer(f).writerows([['step','index','ns'],*samples])
+            write()
+            self.assertEqual(audit_timing(d),len(samples))
+            samples[-1]=(SCENES[-1],19,999)
+            write()
+            with self.assertRaisesRegex(ValueError,'分位数'):
+                audit_timing(d)
+            samples[-1]=samples[-2]
+            write()
+            with self.assertRaisesRegex(ValueError,'编号'):
+                audit_timing(d)
 
     def test_portable_batch_and_tamper_detection(self):
         from sim6.drive import controller
