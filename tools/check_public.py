@@ -48,7 +48,11 @@ def files(ref):
             raise ValueError('unmerged index')
         yield name.decode('utf8'), mode, last if ref else col
 
-def check_blob(n, b):
+# Old technical test logs contain aggregate cost examples. Keep that history
+# readable and reject new price text in the staged tree, including restored files.
+PRICE = re.compile(r'(?:[¥￥]\s*\d|\d[\d,.]*\s*(?:元(?:[/个套件]|\b)|人民币)|采购单价|采购小计|购买链接)')
+
+def check_blob(n, b, *, staged=True):
     if n == ALGO+'fixtures/sample_frame.png':
         if not b.startswith(b'\x89PNG\r\n\x1a\n'):
             return 'unexpected fixture'
@@ -59,6 +63,8 @@ def check_blob(n, b):
             return 'non-UTF-8'
         if '\0' in s or SENSITIVE.search(b):
             return 'binary or possible secret, review locally'
+        if staged and n.endswith(('.md','.csv','.html')) and PRICE.search(s):
+            return 'possible procurement amount or shopping link in staged document'
         if n == ALGO+'vehicle.json' and json.loads(s).get('actual_verified'):
             return 'real vehicle configuration'
     return ''
@@ -94,7 +100,7 @@ def audit(refs):
                 raise ValueError('invalid git cat-file output')
             b, records = records[:size], records[size+1:]
             for n in blobs[oid]:
-                reason = check_blob(n, b)
+                reason = check_blob(n, b, staged=(refs == ['']))
                 if reason:
                     bad.add((n, reason))
     for n, reason in sorted(bad):
